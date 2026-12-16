@@ -1,0 +1,188 @@
+import bcrypt from 'bcryptjs';
+import { env } from '../config/env.js';
+import { prisma } from '../config/prisma.js';
+import { ApiError } from '../utils/ApiError.js';
+import {
+  generateRefreshToken,
+  hashToken,
+  parseDurationMs,
+  signAccessToken,
+} from '../utils/jwt.js';
+
+const BCRYPT_ROUNDS = 12;
+const DEFAULT_REFRESH_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface SafeUser {
+  id: string;
+  email: string;
+  name: string;
+  avatarUrl: string | null;
+  createdAt: Date;
+}
+
+export interface AuthTokensResult {
+  user: SafeUser;
+  accessToken: string;
+  refreshToken: string;
+}
+
+function toSafeUser(user: {
+  id: string;
+  email: string;
+  name: string;
+  avatarUrl: string | null;
+  createdAt: Date;
+}): SafeUser {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    avatarUrl: user.avatarUrl,
+    createdAt: user.createdAt,
+  };
+}
+
+async function issueTokens(
+  user: SafeUser,
+  userAgent?: string
+): Promise<AuthTokensResult> {
+  const accessToken = signAccessToken({
+    sub: user.id,
+    email: user.email,
+    name: user.name,
+  });
+
+  const refreshToken = generateRefreshToken();
+  const refreshMs = parseDurationMs(env.JWT_REFRESH_EXPIRES_IN, DEFAULT_REFRESH_MS);
+
+  await prisma.refreshToken.create({
+    data: {
+      userId: user.id,
+      tokenHash: hashToken(refreshToken),
+      expiresAt: new Date(Date.now() + refreshMs),
+      userAgent: userAgent?.slice(0, 255),
+    },
+  });
+
+  return { user, accessToken, refreshToken };
+}
+
+export async function registerUser(
+  input: { email: string; password: string; name: string },
+  userAgent?: string
+): Promise<AuthTokensResult> {
+  const normalizedEmail = input.email.toLowerCase().trim();
+  const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+  if (existing) {
+    throw ApiError.conflict('An account with this email already exists');
+  }
+
+  const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
+  const created = await prisma.user.create({
+    data: {
+      email: normalizedEmail,
+      passwordHash,
+      name: input.name.trim(),
+    },
+  });
+
+  return issueTokens(toSafeUser(created), userAgent);
+}
+
+export async function loginUser(
+  input: { email: string; password: string },
+  userAgent?: string
+): Promise<AuthTokensResult> {
+  const normalizedEmail = input.email.toLowerCase().trim();
+  const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+  if (!user) {
+    throw ApiError.unauthorized('Invalid email or password');
+  }
+
+  const valid = await bcrypt.compare(input.password, user.passwordHash);
+  if (!valid) {
+    throw ApiError.unauthorized('Invalid email or password');
+  }
+
+  return issueTokens(toSafeUser(user), userAgent);
+}
+
+export async function refreshSession(
+  rawRefreshToken: string,
+  userAgent?: string
+): Promise<AuthTokensResult> {
+  const tokenHash = hashToken(rawRefreshToken);
+  const existing = await prisma.refreshToken.findUnique({
+    where: { tokenHash },
+    include: { user: true },
+  });
+
+  if (!existing) {
+    throw ApiError.unauthorized('Invalid refresh token');
+  }
+
+  if (existing.revokedAt) {
+    // Token reuse detected: revoke all active tokens for this user
+    await prisma.refreshToken.updateMany({
+      where: { userId: existing.userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    throw ApiError.unauthorized('Refresh token has been revoked');
+  }
+
+  if (existing.expiresAt < new Date()) {
+    throw ApiError.unauthorized('Refresh token expired');
+  }
+
+  await prisma.refreshToken.update({
+    where: { id: existing.id },
+    data: { revokedAt: new Date() },
+  });
+
+  return issueTokens(toSafeUser(existing.user), userAgent);
+}
+
+export async function logoutSession(rawRefreshToken?: string): Promise<void> {
+  if (!rawRefreshToken) return;
+  const tokenHash = hashToken(rawRefreshToken);
+  await prisma.refreshToken.updateMany({
+    where: { tokenHash, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+}
+
+export async function getUserProfile(userId: string): Promise<SafeUser> {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user) {
+    throw ApiError.notFound('User not found');
+  }
+  return toSafeUser(user);
+}
+
+export async function changeUserPassword(
+  userId: string,
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user) {
+    throw ApiError.notFound('User not found');
+  }
+
+  const valid = await bcrypt.compare(currentPassword, user.passwordHash);
+  if (!valid) {
+    throw ApiError.badRequest('Current password is incorrect');
+  }
+
+  const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: userId },
+      data: { passwordHash },
+    }),
+    prisma.refreshToken.updateMany({
+      where: { userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    }),
+  ]);
+}

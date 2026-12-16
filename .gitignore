@@ -13,6 +13,7 @@ frontend/.env
 # Build outputs
 dist/
 build/
+*.tsbuildinfo
 backend/dist/
 frontend/dist/
 

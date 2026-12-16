@@ -1,19 +1,23 @@
 import { useEffect } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   BrainCircuit,
   FolderTree,
   Home,
+  LogOut,
   Moon,
   Network,
   PanelLeft,
   Plus,
   Search,
+  Settings,
   Sparkles,
   Sun,
 } from 'lucide-react';
+import { logout } from '@/api/auth';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { useAuthStore } from '@/stores/auth.store';
 import { useUiStore } from '@/stores/ui.store';
 
 const navItems = [
@@ -26,15 +30,25 @@ const navItems = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { theme, sidebarOpen, toggleTheme, setSidebarOpen } = useUiStore();
+  const { user, setUser } = useAuthStore();
   const location = useLocation();
+  const navigate = useNavigate();
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
 
+  async function handleLogout() {
+    try {
+      await logout();
+    } finally {
+      setUser(null);
+      navigate('/login', { replace: true });
+    }
+  }
+
   return (
     <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
-      {/* Left Sidebar */}
       <aside
         className={cn(
           'flex flex-col border-r bg-card/50 transition-all duration-200',
@@ -80,12 +94,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        <div className="border-t p-3 text-xs text-muted-foreground">
-          Phase 1 · Web Application
+        <div className="border-t p-2 space-y-1">
+          <Link
+            to="/settings"
+            className={cn(
+              'flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+              location.pathname === '/settings'
+                ? 'bg-accent text-accent-foreground'
+                : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
+            )}
+          >
+            <Settings className="h-4 w-4" />
+            <span className="truncate">{user?.name ?? 'Settings'}</span>
+          </Link>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+          >
+            <LogOut className="h-4 w-4" />
+            <span>Sign out</span>
+          </button>
         </div>
       </aside>
 
-      {/* Main Content */}
       <div className="flex flex-1 flex-col min-w-0">
         <header className="flex h-14 items-center justify-between border-b px-4">
           <div className="flex items-center gap-2">
