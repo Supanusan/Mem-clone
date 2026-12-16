@@ -17,5 +17,25 @@ services:
       timeout: 5s
       retries: 10
 
+  backend:
+    profiles: ["full"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: memai-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${PORT:-4000}:4000"
+    env_file:
+      - ./backend/.env
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-memai}:${POSTGRES_PASSWORD:-memai_dev_password}@postgres:5432/${POSTGRES_DB:-memai_db}?schema=public"
+    volumes:
+      - memai_uploads:/app/uploads
+
 volumes:
   memai_pgdata:
+  memai_uploads:
