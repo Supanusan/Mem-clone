@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { extractKeyInfoAI, suggestTagsAI, summarizeNoteAI } from '@/api/ai';
 import {
   deleteNote,
   fetchNote,
@@ -55,6 +56,10 @@ export function NoteDetailPage() {
   const [tagInput, setTagInput] = useState('');
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'unsaved'>('saved');
   const [showHistory, setShowHistory] = useState(false);
+  const [aiSummary, setAiSummary] = useState<string | null>(null);
+  const [aiKeyPoints, setAiKeyPoints] = useState<string[] | null>(null);
+  const [aiSuggestedTags, setAiSuggestedTags] = useState<string[] | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
 
   const hydratedIdRef = useRef<string | null>(null);
   const saveTimerRef = useRef<number | null>(null);
@@ -437,6 +442,108 @@ export function NoteDetailPage() {
               </div>
             ) : (
               <p className="text-xs text-muted-foreground">Use [[Note Title]] to link notes.</p>
+            )}
+          </div>
+
+          <div className="space-y-2 border-t pt-3">
+            <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <Sparkles className="h-3.5 w-3.5" /> AI Assistant
+            </h2>
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs"
+                disabled={aiLoading}
+                onClick={async () => {
+                  setAiLoading(true);
+                  try {
+                    const res = await summarizeNoteAI(note.id);
+                    setAiSummary(res.summary);
+                  } finally {
+                    setAiLoading(false);
+                  }
+                }}
+              >
+                Summarize
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs"
+                disabled={aiLoading}
+                onClick={async () => {
+                  setAiLoading(true);
+                  try {
+                    const res = await extractKeyInfoAI(note.id);
+                    setAiKeyPoints(res.keyPoints);
+                  } finally {
+                    setAiLoading(false);
+                  }
+                }}
+              >
+                Extract
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs"
+                disabled={aiLoading}
+                onClick={async () => {
+                  setAiLoading(true);
+                  try {
+                    const res = await suggestTagsAI(note.id);
+                    setAiSuggestedTags(res.tags);
+                  } finally {
+                    setAiLoading(false);
+                  }
+                }}
+              >
+                Suggest Tags
+              </Button>
+            </div>
+
+            {aiSummary && (
+              <div className="rounded-md bg-muted/50 p-2.5 text-xs leading-relaxed">
+                <div className="font-medium mb-1">Summary</div>
+                {aiSummary}
+              </div>
+            )}
+
+            {aiKeyPoints && (
+              <div className="rounded-md bg-muted/50 p-2.5 text-xs space-y-1">
+                <div className="font-medium">Key Takeaways</div>
+                <ul className="list-disc pl-4 space-y-0.5">
+                  {aiKeyPoints.map((pt, i) => (
+                    <li key={i}>{pt}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {aiSuggestedTags && aiSuggestedTags.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {aiSuggestedTags.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => {
+                      if (!tags.includes(t)) {
+                        const next = [...tags, t];
+                        setTags(next);
+                        updateMutation.mutate({ tags: next });
+                      }
+                      setAiSuggestedTags((prev) => prev?.filter((x) => x !== t) ?? null);
+                    }}
+                    className="rounded-full border border-dashed px-2 py-0.5 text-[11px] hover:bg-accent"
+                  >
+                    + #{t}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
 

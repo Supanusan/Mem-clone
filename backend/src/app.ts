@@ -8,6 +8,7 @@ import { pinoHttp } from 'pino-http';
 import { env } from './config/env.js';
 import { logger } from './config/logger.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { aiRouter } from './routes/ai.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { filesRouter } from './routes/files.routes.js';
 import { healthRouter } from './routes/health.routes.js';
@@ -48,6 +49,7 @@ export function createApp() {
   app.use('/api/v1/graph', graphRouter);
   app.use('/api/v1/files', filesRouter);
   app.use('/api/v1/search', searchRouter);
+  app.use('/api/v1/ai', aiRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

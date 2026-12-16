@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { getMe } from '@/api/auth';
 import { AppShell } from '@/components/layout/AppShell';
+import { AskAIPage } from '@/pages/AskAIPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { GraphPage } from '@/pages/GraphPage';
 import { LoginPage } from '@/pages/LoginPage';
@@ -122,6 +123,14 @@ export function App() {
               element={
                 <ProtectedRoute>
                   <SearchPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/ai"
+              element={
+                <ProtectedRoute>
+                  <AskAIPage />
                 </ProtectedRoute>
               }
             />
