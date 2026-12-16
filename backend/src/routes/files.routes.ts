@@ -8,6 +8,11 @@ import { validate } from '../middleware/validate.js';
 import * as filesService from '../services/files.service.js';
 import { ApiError } from '../utils/ApiError.js';
 import { sendSuccess } from '../utils/apiResponse.js';
+import {
+  buildContentDisposition,
+  isAllowedUpload,
+  validateFileContent,
+} from '../utils/fileSecurity.js';
 
 const asyncHandler =
   (fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) =>
@@ -15,27 +20,14 @@ const asyncHandler =
     void fn(req, res, next).catch(next);
   };
 
-const ALLOWED_MIME_PREFIXES = ['image/', 'text/'];
-const ALLOWED_MIME_EXACT = new Set([
-  'application/pdf',
-  'application/json',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.ms-excel',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-]);
-
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
     fileSize: env.MAX_FILE_SIZE_MB * 1024 * 1024,
   },
   fileFilter: (_req, file, cb) => {
-    const allowed =
-      ALLOWED_MIME_PREFIXES.some((p) => file.mimetype.startsWith(p)) ||
-      ALLOWED_MIME_EXACT.has(file.mimetype);
-    if (!allowed) {
-      cb(ApiError.badRequest(`Unsupported file type: ${file.mimetype}`));
+    if (!isAllowedUpload(file.mimetype, file.originalname)) {
+      cb(ApiError.badRequest(`Unsupported or unsafe file type: ${file.mimetype}`));
       return;
     }
     cb(null, true);
@@ -63,6 +55,7 @@ filesRouter.post(
     if (!req.file) {
       throw ApiError.badRequest('File is required');
     }
+    validateFileContent(req.file.mimetype, req.file.originalname, req.file.buffer);
     const noteId = typeof req.body?.noteId === 'string' && req.body.noteId ? req.body.noteId : undefined;
     const attachment = await filesService.uploadAttachment(req.user!.id, req.file, noteId);
     return sendSuccess(res, attachment, 201);
@@ -78,9 +71,14 @@ filesRouter.get(
       String(req.params.id)
     );
     res.setHeader('Content-Type', attachment.mimeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'none'; style-src 'none'; script-src 'none'; object-src 'none'; sandbox"
+    );
     res.setHeader(
       'Content-Disposition',
-      `inline; filename="${encodeURIComponent(attachment.originalName)}"`
+      buildContentDisposition(attachment.mimeType, attachment.originalName)
     );
     return res.send(buffer);
   })

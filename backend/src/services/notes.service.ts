@@ -181,6 +181,17 @@ export async function getNoteById(userId: string, noteId: string) {
   return serializeNote(note);
 }
 
+async function assertFolderOwnership(userId: string, folderId?: string | null) {
+  if (!folderId) return;
+  const folder = await prisma.folder.findFirst({
+    where: { id: folderId, userId },
+    select: { id: true },
+  });
+  if (!folder) {
+    throw ApiError.notFound('Folder not found');
+  }
+}
+
 export async function createNote(
   userId: string,
   input: {
@@ -193,6 +204,7 @@ export async function createNote(
     tags?: string[];
   }
 ) {
+  await assertFolderOwnership(userId, input.folderId);
   const title = input.title?.trim() || 'Untitled';
   const contentMarkdown = input.contentMarkdown ?? '';
   const excerpt = buildExcerpt(contentMarkdown);
@@ -269,6 +281,10 @@ export async function updateNote(
 
   if (!existing) {
     throw ApiError.notFound('Note not found');
+  }
+
+  if (input.folderId !== undefined) {
+    await assertFolderOwnership(userId, input.folderId);
   }
 
   const nextTitle = input.title !== undefined ? input.title.trim() || 'Untitled' : existing.title;

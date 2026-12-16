@@ -46,6 +46,26 @@ export async function updateFolder(
     throw ApiError.badRequest('A folder cannot be its own parent');
   }
 
+  if (input.parentId) {
+    const parent = await prisma.folder.findFirst({ where: { id: input.parentId, userId } });
+    if (!parent) throw ApiError.notFound('Parent folder not found');
+
+    // Walk up the ancestor chain to prevent circular hierarchies
+    let cursorId: string | null = parent.parentId;
+    const visited = new Set<string>([folderId, parent.id]);
+    while (cursorId) {
+      if (visited.has(cursorId)) {
+        throw ApiError.badRequest('Circular folder hierarchy is not allowed');
+      }
+      visited.add(cursorId);
+      const ancestor = await prisma.folder.findFirst({
+        where: { id: cursorId, userId },
+        select: { parentId: true },
+      });
+      cursorId = ancestor?.parentId ?? null;
+    }
+  }
+
   return prisma.folder.update({
     where: { id: folderId },
     data: {
