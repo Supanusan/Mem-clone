@@ -1,0 +1,304 @@
+import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Archive,
+  Check,
+  History,
+  Pin,
+  RotateCcw,
+  Star,
+  Tag as TagIcon,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useNavigate, useParams } from 'react-router-dom';
+import {
+  deleteNote,
+  fetchNote,
+  fetchNoteVersions,
+  restoreNote,
+  restoreNoteVersion,
+  updateNote,
+} from '@/api/notes';
+import { NoteEditor } from '@/components/editor/NoteEditor';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
+
+export function NoteDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  const { data: note, isLoading, error } = useQuery({
+    queryKey: ['note', id],
+    queryFn: () => fetchNote(id!),
+    enabled: Boolean(id),
+  });
+
+  const [title, setTitle] = useState('');
+  const [markdown, setMarkdown] = useState('');
+  const [tags, setTags] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState('');
+  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'unsaved'>('saved');
+  const [showHistory, setShowHistory] = useState(false);
+
+  const hydratedIdRef = useRef<string | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (note && hydratedIdRef.current !== note.id) {
+      hydratedIdRef.current = note.id;
+      setTitle(note.title);
+      setMarkdown(note.contentMarkdown);
+      setTags(note.tags.map((t) => t.name));
+      setSaveState('saved');
+    }
+  }, [note]);
+
+  const { data: versions } = useQuery({
+    queryKey: ['note-versions', id],
+    queryFn: () => fetchNoteVersions(id!),
+    enabled: Boolean(id) && showHistory,
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: (payload: Parameters<typeof updateNote>[1]) => updateNote(id!, payload),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['note', id], updated);
+      void queryClient.invalidateQueries({ queryKey: ['notes'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      setSaveState('saved');
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (permanent: boolean) => deleteNote(id!, permanent),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['notes'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      navigate('/notes');
+    },
+  });
+
+  const restoreMutation = useMutation({
+    mutationFn: () => restoreNote(id!),
+    onSuccess: (restored) => {
+      queryClient.setQueryData(['note', id], restored);
+      void queryClient.invalidateQueries({ queryKey: ['notes'] });
+    },
+  });
+
+  const restoreVersionMutation = useMutation({
+    mutationFn: (versionId: string) => restoreNoteVersion(id!, versionId),
+    onSuccess: (restored) => {
+      hydratedIdRef.current = null;
+      queryClient.setQueryData(['note', id], restored);
+      void queryClient.invalidateQueries({ queryKey: ['note-versions', id] });
+      setShowHistory(false);
+    },
+  });
+
+  function scheduleAutosave(nextTitle: string, nextMd: string, nextJson?: unknown) {
+    setSaveState('unsaved');
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      setSaveState('saving');
+      updateMutation.mutate({
+        title: nextTitle,
+        contentMarkdown: nextMd,
+        ...(nextJson !== undefined ? { contentJson: nextJson } : {}),
+      });
+    }, 800);
+  }
+
+  function handleAddTag(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = tagInput.trim().toLowerCase().replace(/^#/, '');
+    if (!clean || tags.includes(clean)) {
+      setTagInput('');
+      return;
+    }
+    const nextTags = [...tags, clean];
+    setTags(nextTags);
+    setTagInput('');
+    updateMutation.mutate({ tags: nextTags });
+  }
+
+  function handleRemoveTag(name: string) {
+    const nextTags = tags.filter((t) => t !== name);
+    setTags(nextTags);
+    updateMutation.mutate({ tags: nextTags });
+  }
+
+  if (isLoading) return <p className="text-sm text-muted-foreground">Loading note...</p>;
+  if (error || !note) return <p className="text-sm text-destructive">Note not found.</p>;
+
+  return (
+    <div className="mx-auto flex max-w-5xl gap-6">
+      <div className="flex-1 min-w-0 space-y-5">
+        {/* Top Action Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            {saveState === 'saving' && <span>Saving...</span>}
+            {saveState === 'saved' && (
+              <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                <Check className="h-3.5 w-3.5" /> Saved
+              </span>
+            )}
+            {saveState === 'unsaved' && <span>Editing...</span>}
+            <span>·</span>
+            <span>Updated {new Date(note.updatedAt).toLocaleString()}</span>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => updateMutation.mutate({ isPinned: !note.isPinned })}
+              title={note.isPinned ? 'Unpin' : 'Pin'}
+            >
+              <Pin className={cn('h-4 w-4', note.isPinned && 'text-amber-500')} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => updateMutation.mutate({ isFavorite: !note.isFavorite })}
+              title={note.isFavorite ? 'Remove favorite' : 'Favorite'}
+            >
+              <Star
+                className={cn('h-4 w-4', note.isFavorite && 'text-yellow-500 fill-yellow-500')}
+              />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => updateMutation.mutate({ isArchived: !note.isArchived })}
+              title={note.isArchived ? 'Unarchive' : 'Archive'}
+            >
+              <Archive className={cn('h-4 w-4', note.isArchived && 'text-primary')} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setShowHistory(!showHistory)}
+              title="Version History"
+            >
+              <History className="h-4 w-4" />
+            </Button>
+            {note.deletedAt ? (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => restoreMutation.mutate()}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Restore
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => deleteMutation.mutate(true)}
+                >
+                  Delete Forever
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => deleteMutation.mutate(false)}
+                title="Move to Trash"
+              >
+                <Trash2 className="h-4 w-4 text-destructive" />
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Title */}
+        <input
+          value={title}
+          onChange={(e) => {
+            setTitle(e.target.value);
+            scheduleAutosave(e.target.value, markdown);
+          }}
+          placeholder="Untitled"
+          className="w-full bg-transparent text-3xl font-bold tracking-tight focus:outline-none"
+        />
+
+        {/* Tags */}
+        <div className="flex flex-wrap items-center gap-2">
+          <TagIcon className="h-3.5 w-3.5 text-muted-foreground" />
+          {tags.map((tag) => (
+            <span
+              key={tag}
+              className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium"
+            >
+              #{tag}
+              <button
+                type="button"
+                onClick={() => handleRemoveTag(tag)}
+                className="text-muted-foreground hover:text-foreground"
+                aria-label={`Remove tag ${tag}`}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+          <form onSubmit={handleAddTag} className="inline-flex">
+            <Input
+              value={tagInput}
+              onChange={(e) => setTagInput(e.target.value)}
+              placeholder="+ Add tag"
+              className="h-6 w-28 border-dashed px-2 text-xs"
+            />
+          </form>
+        </div>
+
+        {/* Rich-Text / Markdown Editor */}
+        <NoteEditor
+          initialMarkdown={note.contentMarkdown}
+          editable={!note.deletedAt}
+          onChange={(md, json) => {
+            setMarkdown(md);
+            scheduleAutosave(title, md, json);
+          }}
+        />
+      </div>
+
+      {/* Version History Side Panel */}
+      {showHistory && (
+        <aside className="w-72 shrink-0 rounded-lg border bg-card p-4 space-y-3 h-fit">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-medium">Version History</h2>
+            <Button variant="ghost" size="icon" onClick={() => setShowHistory(false)}>
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+          <div className="space-y-2 max-h-96 overflow-y-auto">
+            {versions?.map((v) => (
+              <div key={v.id} className="rounded-md border p-2.5 text-xs space-y-1.5">
+                <div className="flex items-center justify-between font-medium">
+                  <span>v{v.versionNumber}</span>
+                  <span className="text-muted-foreground">
+                    {new Date(v.createdAt).toLocaleString()}
+                  </span>
+                </div>
+                <div className="text-muted-foreground line-clamp-2">{v.title}</div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="w-full h-7 text-xs"
+                  onClick={() => restoreVersionMutation.mutate(v.id)}
+                >
+                  Restore this version
+                </Button>
+              </div>
+            ))}
+          </div>
+        </aside>
+      )}
+    </div>
+  );
+}

@@ -17,6 +17,10 @@ model User {
   updatedAt    DateTime @updatedAt @map("updated_at")
 
   refreshTokens RefreshToken[]
+  notes         Note[]
+  noteVersions  NoteVersion[]
+  tags          Tag[]
+  activityLogs  ActivityLog[]
 
   @@map("users")
 }
@@ -34,4 +38,84 @@ model RefreshToken {
 
   @@index([userId])
   @@map("refresh_tokens")
+}
+
+model Note {
+  id              String    @id @default(uuid())
+  userId          String    @map("user_id")
+  title           String    @default("Untitled")
+  contentMarkdown String    @default("") @map("content_markdown")
+  contentJson     Json?     @map("content_json")
+  excerpt         String    @default("")
+  isPinned        Boolean   @default(false) @map("is_pinned")
+  isFavorite      Boolean   @default(false) @map("is_favorite")
+  isArchived      Boolean   @default(false) @map("is_archived")
+  deletedAt       DateTime? @map("deleted_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  versions NoteVersion[]
+  tags     NoteTag[]
+
+  @@index([userId, deletedAt, isArchived, updatedAt])
+  @@index([userId, isPinned])
+  @@index([userId, isFavorite])
+  @@map("notes")
+}
+
+model NoteVersion {
+  id              String   @id @default(uuid())
+  noteId          String   @map("note_id")
+  userId          String   @map("user_id")
+  title           String
+  contentMarkdown String   @map("content_markdown")
+  versionNumber   Int      @map("version_number")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  note Note @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([noteId, versionNumber])
+  @@map("note_versions")
+}
+
+model Tag {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  name      String
+  color     String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notes NoteTag[]
+
+  @@unique([userId, name])
+  @@map("tags")
+}
+
+model NoteTag {
+  noteId String @map("note_id")
+  tagId  String @map("tag_id")
+
+  note Note @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  tag  Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([noteId, tagId])
+  @@map("note_tags")
+}
+
+model ActivityLog {
+  id         String   @id @default(uuid())
+  userId     String   @map("user_id")
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  action     String
+  metadata   Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("activity_logs")
 }

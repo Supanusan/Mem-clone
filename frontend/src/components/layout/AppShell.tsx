@@ -1,7 +1,10 @@
 import { useEffect } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
+  Archive,
   BrainCircuit,
+  FileText,
   FolderTree,
   Home,
   LogOut,
@@ -12,9 +15,12 @@ import {
   Search,
   Settings,
   Sparkles,
+  Star,
   Sun,
+  Trash2,
 } from 'lucide-react';
 import { logout } from '@/api/auth';
+import { createNote } from '@/api/notes';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth.store';
@@ -22,6 +28,10 @@ import { useUiStore } from '@/stores/ui.store';
 
 const navItems = [
   { label: 'Home', to: '/', icon: Home },
+  { label: 'All Notes', to: '/notes', icon: FileText },
+  { label: 'Favorites', to: '/notes?view=favorites', icon: Star },
+  { label: 'Archive', to: '/notes?view=archived', icon: Archive },
+  { label: 'Trash', to: '/notes?view=trash', icon: Trash2 },
   { label: 'Search', to: '/search', icon: Search },
   { label: 'Organize', to: '/organize', icon: FolderTree },
   { label: 'Knowledge Graph', to: '/graph', icon: Network },
@@ -33,10 +43,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, setUser } = useAuthStore();
   const location = useLocation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
+
+  const quickCreate = useMutation({
+    mutationFn: () => createNote({ title: 'Untitled', contentMarkdown: '' }),
+    onSuccess: (created) => {
+      void queryClient.invalidateQueries({ queryKey: ['notes'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      navigate(`/notes/${created.id}`);
+    },
+  });
 
   async function handleLogout() {
     try {
@@ -66,16 +86,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <div className="p-3">
-          <Button className="w-full justify-start gap-2" size="sm">
+          <Button
+            className="w-full justify-start gap-2"
+            size="sm"
+            onClick={() => quickCreate.mutate()}
+            disabled={quickCreate.isPending}
+          >
             <Plus className="h-4 w-4" />
-            Quick Capture
+            {quickCreate.isPending ? 'Creating...' : 'New Note'}
           </Button>
         </div>
 
-        <nav className="flex-1 space-y-1 px-2 py-1">
+        <nav className="flex-1 space-y-0.5 px-2 py-1 overflow-y-auto">
           {navItems.map((item) => {
             const Icon = item.icon;
-            const active = location.pathname === item.to;
+            const currentFull = `${location.pathname}${location.search}`;
+            const active =
+              item.to === '/notes'
+                ? location.pathname === '/notes' && !location.search
+                : currentFull === item.to;
             return (
               <Link
                 key={item.to}
@@ -129,10 +158,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <PanelLeft className="h-4 w-4" />
             </Button>
-            <div className="hidden sm:flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground w-64">
+            <Link
+              to="/notes"
+              className="hidden sm:flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground w-64 hover:bg-muted/70"
+            >
               <Search className="h-3.5 w-3.5" />
               <span>Search knowledge... (Ctrl+K)</span>
-            </div>
+            </Link>
           </div>
         </header>
 
