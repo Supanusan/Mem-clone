@@ -20,6 +20,9 @@ model User {
   notes         Note[]
   noteVersions  NoteVersion[]
   tags          Tag[]
+  folders       Folder[]
+  collections   Collection[]
+  noteLinks     NoteLink[]
   activityLogs  ActivityLog[]
 
   @@map("users")
@@ -40,9 +43,45 @@ model RefreshToken {
   @@map("refresh_tokens")
 }
 
+model Folder {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  parentId  String?  @map("parent_id")
+  name      String
+  color     String?
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent   Folder?  @relation("FolderHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children Folder[] @relation("FolderHierarchy")
+  notes    Note[]
+
+  @@index([userId, parentId])
+  @@map("folders")
+}
+
+model Collection {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  name        String
+  description String?
+  color       String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  user  User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notes CollectionNote[]
+
+  @@unique([userId, name])
+  @@map("collections")
+}
+
 model Note {
   id              String    @id @default(uuid())
   userId          String    @map("user_id")
+  folderId        String?   @map("folder_id")
   title           String    @default("Untitled")
   contentMarkdown String    @default("") @map("content_markdown")
   contentJson     Json?     @map("content_json")
@@ -54,11 +93,16 @@ model Note {
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
 
-  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  versions NoteVersion[]
-  tags     NoteTag[]
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folder        Folder?          @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  versions      NoteVersion[]
+  tags          NoteTag[]
+  collections   CollectionNote[]
+  outgoingLinks NoteLink[]       @relation("SourceNote")
+  incomingLinks NoteLink[]       @relation("TargetNote")
 
   @@index([userId, deletedAt, isArchived, updatedAt])
+  @@index([userId, folderId])
   @@index([userId, isPinned])
   @@index([userId, isFavorite])
   @@map("notes")
@@ -103,6 +147,35 @@ model NoteTag {
 
   @@id([noteId, tagId])
   @@map("note_tags")
+}
+
+model CollectionNote {
+  collectionId String   @map("collection_id")
+  noteId       String   @map("note_id")
+  addedAt      DateTime @default(now()) @map("added_at")
+
+  collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  note       Note       @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@id([collectionId, noteId])
+  @@map("collection_notes")
+}
+
+model NoteLink {
+  id           String   @id @default(uuid())
+  userId       String   @map("user_id")
+  sourceNoteId String   @map("source_note_id")
+  targetNoteId String   @map("target_note_id")
+  anchorText   String?  @map("anchor_text")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user       User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sourceNote Note @relation("SourceNote", fields: [sourceNoteId], references: [id], onDelete: Cascade)
+  targetNote Note @relation("TargetNote", fields: [targetNoteId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceNoteId, targetNoteId])
+  @@index([userId, targetNoteId])
+  @@map("note_links")
 }
 
 model ActivityLog {

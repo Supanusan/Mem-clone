@@ -11,6 +11,7 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { authRouter } from './routes/auth.routes.js';
 import { healthRouter } from './routes/health.routes.js';
 import { dashboardRouter, notesRouter } from './routes/notes.routes.js';
+import { collectionsRouter, foldersRouter, graphRouter } from './routes/organization.routes.js';
 
 export function createApp() {
   const app = express();
@@ -40,6 +41,9 @@ export function createApp() {
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/notes', notesRouter);
   app.use('/api/v1/dashboard', dashboardRouter);
+  app.use('/api/v1/folders', foldersRouter);
+  app.use('/api/v1/collections', collectionsRouter);
+  app.use('/api/v1/graph', graphRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

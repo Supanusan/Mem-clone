@@ -4,9 +4,11 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { getMe } from '@/api/auth';
 import { AppShell } from '@/components/layout/AppShell';
 import { DashboardPage } from '@/pages/DashboardPage';
+import { GraphPage } from '@/pages/GraphPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { NoteDetailPage } from '@/pages/NoteDetailPage';
 import { NotesListPage } from '@/pages/NotesListPage';
+import { OrganizePage } from '@/pages/OrganizePage';
 import { RegisterPage } from '@/pages/RegisterPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { useAuthStore } from '@/stores/auth.store';
@@ -95,6 +97,22 @@ export function App() {
               element={
                 <ProtectedRoute>
                   <NoteDetailPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/organize"
+              element={
+                <ProtectedRoute>
+                  <OrganizePage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/graph"
+              element={
+                <ProtectedRoute>
+                  <GraphPage />
                 </ProtectedRoute>
               }
             />

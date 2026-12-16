@@ -2,16 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Archive,
+  ArrowUpRight,
   Check,
+  Folder,
   History,
+  Layers,
+  Link2,
   Pin,
   RotateCcw,
+  Sparkles,
   Star,
   Tag as TagIcon,
   Trash2,
   X,
 } from 'lucide-react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   deleteNote,
   fetchNote,
@@ -20,6 +25,13 @@ import {
   restoreNoteVersion,
   updateNote,
 } from '@/api/notes';
+import {
+  addNoteToCollection,
+  fetchCollections,
+  fetchFolders,
+  fetchNoteConnections,
+  removeNoteFromCollection,
+} from '@/api/organization';
 import { NoteEditor } from '@/components/editor/NoteEditor';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -62,12 +74,22 @@ export function NoteDetailPage() {
     enabled: Boolean(id) && showHistory,
   });
 
+  const { data: folders } = useQuery({ queryKey: ['folders'], queryFn: fetchFolders });
+  const { data: collections } = useQuery({ queryKey: ['collections'], queryFn: fetchCollections });
+  const { data: connections } = useQuery({
+    queryKey: ['note-connections', id],
+    queryFn: () => fetchNoteConnections(id!),
+    enabled: Boolean(id),
+  });
+
   const updateMutation = useMutation({
     mutationFn: (payload: Parameters<typeof updateNote>[1]) => updateNote(id!, payload),
     onSuccess: (updated) => {
       queryClient.setQueryData(['note', id], updated);
       void queryClient.invalidateQueries({ queryKey: ['notes'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['note-connections', id] });
+      void queryClient.invalidateQueries({ queryKey: ['knowledge-graph'] });
       setSaveState('saved');
     },
   });
@@ -227,6 +249,72 @@ export function NoteDetailPage() {
           className="w-full bg-transparent text-3xl font-bold tracking-tight focus:outline-none"
         />
 
+        {/* Tags, Folder & Collections */}
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <div className="flex items-center gap-1.5">
+            <Folder className="h-3.5 w-3.5 text-muted-foreground" />
+            <select
+              value={note.folderId ?? ''}
+              onChange={(e) =>
+                updateMutation.mutate({ folderId: e.target.value || null })
+              }
+              className="rounded-md border bg-background px-2 py-1 text-xs focus:outline-none"
+            >
+              <option value="">No folder</option>
+              {folders?.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {collections && collections.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <Layers className="h-3.5 w-3.5 text-muted-foreground" />
+              <select
+                value=""
+                onChange={async (e) => {
+                  const colId = e.target.value;
+                  if (!colId) return;
+                  await addNoteToCollection(colId, note.id);
+                  void queryClient.invalidateQueries({ queryKey: ['note', id] });
+                  void queryClient.invalidateQueries({ queryKey: ['collections'] });
+                }}
+                className="rounded-md border bg-background px-2 py-1 text-xs focus:outline-none"
+              >
+                <option value="">+ Collection</option>
+                {collections
+                  .filter((c) => !note.collections?.some((nc) => nc.id === c.id))
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+              </select>
+              {note.collections?.map((c) => (
+                <span
+                  key={c.id}
+                  className="inline-flex items-center gap-1 rounded-md bg-accent px-2 py-0.5 text-xs"
+                >
+                  {c.name}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await removeNoteFromCollection(c.id, note.id);
+                      void queryClient.invalidateQueries({ queryKey: ['note', id] });
+                      void queryClient.invalidateQueries({ queryKey: ['collections'] });
+                    }}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
         {/* Tags */}
         <div className="flex flex-wrap items-center gap-2">
           <TagIcon className="h-3.5 w-3.5 text-muted-foreground" />
@@ -267,38 +355,109 @@ export function NoteDetailPage() {
         />
       </div>
 
-      {/* Version History Side Panel */}
-      {showHistory && (
-        <aside className="w-72 shrink-0 rounded-lg border bg-card p-4 space-y-3 h-fit">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-medium">Version History</h2>
-            <Button variant="ghost" size="icon" onClick={() => setShowHistory(false)}>
-              <X className="h-4 w-4" />
-            </Button>
-          </div>
-          <div className="space-y-2 max-h-96 overflow-y-auto">
-            {versions?.map((v) => (
-              <div key={v.id} className="rounded-md border p-2.5 text-xs space-y-1.5">
-                <div className="flex items-center justify-between font-medium">
-                  <span>v{v.versionNumber}</span>
-                  <span className="text-muted-foreground">
-                    {new Date(v.createdAt).toLocaleString()}
-                  </span>
+      {/* Contextual Right Sidebar: Connections + Version History */}
+      <aside className="hidden xl:flex w-72 shrink-0 flex-col gap-4">
+        {showHistory && (
+          <div className="rounded-lg border bg-card p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-medium">Version History</h2>
+              <Button variant="ghost" size="icon" onClick={() => setShowHistory(false)}>
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <div className="space-y-2 max-h-72 overflow-y-auto">
+              {versions?.map((v) => (
+                <div key={v.id} className="rounded-md border p-2.5 text-xs space-y-1.5">
+                  <div className="flex items-center justify-between font-medium">
+                    <span>v{v.versionNumber}</span>
+                    <span className="text-muted-foreground">
+                      {new Date(v.createdAt).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="text-muted-foreground line-clamp-2">{v.title}</div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="w-full h-7 text-xs"
+                    onClick={() => restoreVersionMutation.mutate(v.id)}
+                  >
+                    Restore this version
+                  </Button>
                 </div>
-                <div className="text-muted-foreground line-clamp-2">{v.title}</div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="w-full h-7 text-xs"
-                  onClick={() => restoreVersionMutation.mutate(v.id)}
-                >
-                  Restore this version
-                </Button>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </aside>
-      )}
+        )}
+
+        <div className="rounded-lg border bg-card p-4 space-y-4">
+          <div className="space-y-2">
+            <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <Link2 className="h-3.5 w-3.5" /> Backlinks ({connections?.backlinks.length ?? 0})
+            </h2>
+            {connections?.backlinks.length ? (
+              <div className="space-y-1.5">
+                {connections.backlinks.map((b) => (
+                  <Link
+                    key={b.id}
+                    to={`/notes/${b.id}`}
+                    className="block rounded-md border p-2 text-xs hover:bg-accent"
+                  >
+                    <div className="font-medium">{b.title}</div>
+                    <div className="text-muted-foreground line-clamp-1">{b.excerpt}</div>
+                  </Link>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                No notes link here yet. Reference via [[{note.title}]].
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-2 border-t pt-3">
+            <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <ArrowUpRight className="h-3.5 w-3.5" /> Outgoing Links (
+              {connections?.outgoingLinks.length ?? 0})
+            </h2>
+            {connections?.outgoingLinks.length ? (
+              <div className="space-y-1">
+                {connections.outgoingLinks.map((o) => (
+                  <Link
+                    key={o.id}
+                    to={`/notes/${o.id}`}
+                    className="block rounded px-2 py-1 text-xs font-medium hover:bg-accent"
+                  >
+                    → {o.title}
+                  </Link>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">Use [[Note Title]] to link notes.</p>
+            )}
+          </div>
+
+          <div className="space-y-2 border-t pt-3">
+            <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <Sparkles className="h-3.5 w-3.5" /> Related Notes
+            </h2>
+            {connections?.relatedNotes.length ? (
+              <div className="space-y-1.5">
+                {connections.relatedNotes.map((r) => (
+                  <Link
+                    key={r.id}
+                    to={`/notes/${r.id}`}
+                    className="block rounded-md bg-muted/40 p-2 text-xs hover:bg-accent"
+                  >
+                    <div className="font-medium">{r.title}</div>
+                  </Link>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">Add tags or folders to discover related notes.</p>
+            )}
+          </div>
+        </div>
+      </aside>
     </div>
   );
 }

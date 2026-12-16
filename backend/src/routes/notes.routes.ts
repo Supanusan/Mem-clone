@@ -17,6 +17,8 @@ const versionParams = z.object({ id: z.string().uuid(), versionId: z.string().uu
 const listQuerySchema = z.object({
   view: z.enum(['all', 'pinned', 'favorites', 'archived', 'trash']).optional(),
   tag: z.string().optional(),
+  folderId: z.string().uuid().optional(),
+  collectionId: z.string().uuid().optional(),
   search: z.string().optional(),
   page: z.coerce.number().int().positive().optional(),
   limit: z.coerce.number().int().positive().max(100).optional(),
@@ -26,6 +28,7 @@ const createNoteSchema = z.object({
   title: z.string().max(255).optional(),
   contentMarkdown: z.string().optional(),
   contentJson: z.unknown().optional(),
+  folderId: z.string().uuid().nullable().optional(),
   isPinned: z.boolean().optional(),
   isFavorite: z.boolean().optional(),
   tags: z.array(z.string()).max(20).optional(),
@@ -35,6 +38,7 @@ const updateNoteSchema = z.object({
   title: z.string().max(255).optional(),
   contentMarkdown: z.string().optional(),
   contentJson: z.unknown().optional(),
+  folderId: z.string().uuid().nullable().optional(),
   isPinned: z.boolean().optional(),
   isFavorite: z.boolean().optional(),
   isArchived: z.boolean().optional(),
@@ -59,6 +63,11 @@ notesRouter.post(
   '/:id/restore',
   validate({ params: uuidParam }),
   asyncHandler(notesController.restoreNote)
+);
+notesRouter.get(
+  '/:id/connections',
+  validate({ params: uuidParam }),
+  asyncHandler(notesController.getConnections)
 );
 notesRouter.get(
   '/:id/versions',

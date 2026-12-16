@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/prisma.js';
 import { ApiError } from '../utils/ApiError.js';
+import { syncWikiLinks } from './graph.service.js';
 
 const VERSION_COOLDOWN_MS = 2 * 60 * 1000;
 
@@ -45,6 +46,12 @@ const noteInclude = {
       tag: { select: { id: true, name: true, color: true } },
     },
   },
+  folder: { select: { id: true, name: true } },
+  collections: {
+    include: {
+      collection: { select: { id: true, name: true } },
+    },
+  },
   _count: {
     select: { versions: true },
   },
@@ -55,6 +62,8 @@ export type NoteWithMeta = Prisma.NoteGetPayload<{ include: typeof noteInclude }
 function serializeNote(note: NoteWithMeta) {
   return {
     id: note.id,
+    folderId: note.folderId,
+    folder: note.folder,
     title: note.title,
     contentMarkdown: note.contentMarkdown,
     contentJson: note.contentJson,
@@ -66,6 +75,7 @@ function serializeNote(note: NoteWithMeta) {
     createdAt: note.createdAt,
     updatedAt: note.updatedAt,
     tags: note.tags.map((nt) => nt.tag),
+    collections: note.collections.map((cn) => cn.collection),
     versionCount: note._count.versions,
   };
 }
@@ -73,6 +83,8 @@ function serializeNote(note: NoteWithMeta) {
 export interface ListNotesFilter {
   view?: 'all' | 'pinned' | 'favorites' | 'archived' | 'trash';
   tag?: string;
+  folderId?: string;
+  collectionId?: string;
   search?: string;
   page?: number;
   limit?: number;
@@ -120,6 +132,18 @@ export async function listNotes(userId: string, filter: ListNotesFilter) {
     };
   }
 
+  if (filter.folderId) {
+    where.folderId = filter.folderId;
+  }
+
+  if (filter.collectionId) {
+    where.collections = {
+      some: {
+        collectionId: filter.collectionId,
+      },
+    };
+  }
+
   if (filter.search?.trim()) {
     const q = filter.search.trim();
     where.OR = [
@@ -162,6 +186,7 @@ export async function createNote(
     title?: string;
     contentMarkdown?: string;
     contentJson?: unknown;
+    folderId?: string | null;
     isPinned?: boolean;
     isFavorite?: boolean;
     tags?: string[];
@@ -176,6 +201,7 @@ export async function createNote(
     const note = await tx.note.create({
       data: {
         userId,
+        folderId: input.folderId ?? null,
         title,
         contentMarkdown,
         contentJson: (input.contentJson as Prisma.InputJsonValue | undefined) ?? undefined,
@@ -213,6 +239,7 @@ export async function createNote(
     });
   });
 
+  await syncWikiLinks(userId, created.id, contentMarkdown);
   return serializeNote(created);
 }
 
@@ -223,6 +250,7 @@ export async function updateNote(
     title?: string;
     contentMarkdown?: string;
     contentJson?: unknown;
+    folderId?: string | null;
     isPinned?: boolean;
     isFavorite?: boolean;
     isArchived?: boolean;
@@ -256,6 +284,7 @@ export async function updateNote(
         ...(input.contentJson !== undefined
           ? { contentJson: input.contentJson as Prisma.InputJsonValue }
           : {}),
+        ...(input.folderId !== undefined ? { folderId: input.folderId } : {}),
         excerpt: buildExcerpt(nextMarkdown),
         ...(input.isPinned !== undefined ? { isPinned: input.isPinned } : {}),
         ...(input.isFavorite !== undefined ? { isFavorite: input.isFavorite } : {}),
@@ -301,6 +330,9 @@ export async function updateNote(
     });
   });
 
+  if (input.contentMarkdown !== undefined) {
+    await syncWikiLinks(userId, noteId, nextMarkdown);
+  }
   return serializeNote(updated);
 }
 

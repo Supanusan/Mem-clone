@@ -9,6 +9,8 @@ export interface TagItem {
 
 export interface NoteItem {
   id: string;
+  folderId: string | null;
+  folder?: { id: string; name: string } | null;
   title: string;
   contentMarkdown: string;
   contentJson?: unknown;
@@ -20,6 +22,7 @@ export interface NoteItem {
   createdAt: string;
   updatedAt: string;
   tags: TagItem[];
+  collections?: Array<{ id: string; name: string }>;
   versionCount: number;
 }
 
@@ -61,11 +64,15 @@ export function fetchDashboard() {
 export function fetchNotes(params?: {
   view?: 'all' | 'pinned' | 'favorites' | 'archived' | 'trash';
   tag?: string;
+  folderId?: string;
+  collectionId?: string;
   search?: string;
 }) {
   const qs = new URLSearchParams();
   if (params?.view) qs.set('view', params.view);
   if (params?.tag) qs.set('tag', params.tag);
+  if (params?.folderId) qs.set('folderId', params.folderId);
+  if (params?.collectionId) qs.set('collectionId', params.collectionId);
   if (params?.search) qs.set('search', params.search);
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   return apiFetch<NoteItem[]>(`/notes${suffix}`);
@@ -95,6 +102,7 @@ export function updateNote(
     title?: string;
     contentMarkdown?: string;
     contentJson?: unknown;
+    folderId?: string | null;
     isPinned?: boolean;
     isFavorite?: boolean;
     isArchived?: boolean;

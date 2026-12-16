@@ -1,11 +1,14 @@
 import type { Request, Response } from 'express';
+import * as graphService from '../services/graph.service.js';
 import * as notesService from '../services/notes.service.js';
 import { sendSuccess } from '../utils/apiResponse.js';
 
 export async function listNotes(req: Request, res: Response) {
-  const { view, tag, search, page, limit } = req.query as {
+  const { view, tag, folderId, collectionId, search, page, limit } = req.query as {
     view?: 'all' | 'pinned' | 'favorites' | 'archived' | 'trash';
     tag?: string;
+    folderId?: string;
+    collectionId?: string;
     search?: string;
     page?: number;
     limit?: number;
@@ -13,6 +16,8 @@ export async function listNotes(req: Request, res: Response) {
   const result = await notesService.listNotes(req.user!.id, {
     view,
     tag,
+    folderId,
+    collectionId,
     search,
     page: page ? Number(page) : undefined,
     limit: limit ? Number(limit) : undefined,
@@ -63,6 +68,11 @@ export async function restoreVersion(req: Request, res: Response) {
 export async function listTags(req: Request, res: Response) {
   const tags = await notesService.listUserTags(req.user!.id);
   return sendSuccess(res, tags);
+}
+
+export async function getConnections(req: Request, res: Response) {
+  const connections = await graphService.getNoteConnections(req.user!.id, String(req.params.id));
+  return sendSuccess(res, connections);
 }
 
 export async function getDashboard(req: Request, res: Response) {
