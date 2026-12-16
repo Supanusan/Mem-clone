@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/prisma.js';
 import { ApiError } from '../utils/ApiError.js';
 import { syncWikiLinks } from './graph.service.js';
+import { indexNoteEmbedding } from './search.service.js';
 
 const VERSION_COOLDOWN_MS = 2 * 60 * 1000;
 
@@ -240,6 +241,7 @@ export async function createNote(
   });
 
   await syncWikiLinks(userId, created.id, contentMarkdown);
+  void indexNoteEmbedding(userId, created.id);
   return serializeNote(created);
 }
 
@@ -332,6 +334,7 @@ export async function updateNote(
 
   if (input.contentMarkdown !== undefined) {
     await syncWikiLinks(userId, noteId, nextMarkdown);
+    void indexNoteEmbedding(userId, noteId);
   }
   return serializeNote(updated);
 }

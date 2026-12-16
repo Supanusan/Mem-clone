@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { logout } from '@/api/auth';
 import { createNote } from '@/api/notes';
+import { CommandPalette } from '@/components/search/CommandPalette';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth.store';
@@ -44,10 +45,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const quickCreate = useMutation({
     mutationFn: () => createNote({ title: 'Untitled', contentMarkdown: '' }),
@@ -158,18 +171,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <PanelLeft className="h-4 w-4" />
             </Button>
-            <Link
-              to="/notes"
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
               className="hidden sm:flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground w-64 hover:bg-muted/70"
             >
               <Search className="h-3.5 w-3.5" />
               <span>Search knowledge... (Ctrl+K)</span>
-            </Link>
+            </button>
           </div>
         </header>
 
         <main className="flex-1 overflow-y-auto p-6">{children}</main>
       </div>
+
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>
   );
 }

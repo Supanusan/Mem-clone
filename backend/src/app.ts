@@ -13,6 +13,7 @@ import { filesRouter } from './routes/files.routes.js';
 import { healthRouter } from './routes/health.routes.js';
 import { dashboardRouter, notesRouter } from './routes/notes.routes.js';
 import { collectionsRouter, foldersRouter, graphRouter } from './routes/organization.routes.js';
+import { searchRouter } from './routes/search.routes.js';
 
 export function createApp() {
   const app = express();
@@ -46,6 +47,7 @@ export function createApp() {
   app.use('/api/v1/collections', collectionsRouter);
   app.use('/api/v1/graph', graphRouter);
   app.use('/api/v1/files', filesRouter);
+  app.use('/api/v1/search', searchRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

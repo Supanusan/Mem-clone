@@ -10,6 +10,7 @@ import { NoteDetailPage } from '@/pages/NoteDetailPage';
 import { NotesListPage } from '@/pages/NotesListPage';
 import { OrganizePage } from '@/pages/OrganizePage';
 import { RegisterPage } from '@/pages/RegisterPage';
+import { SearchPage } from '@/pages/SearchPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { useAuthStore } from '@/stores/auth.store';
 
@@ -113,6 +114,14 @@ export function App() {
               element={
                 <ProtectedRoute>
                   <GraphPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/search"
+              element={
+                <ProtectedRoute>
+                  <SearchPage />
                 </ProtectedRoute>
               }
             />
