@@ -23,6 +23,7 @@ model User {
   folders       Folder[]
   collections   Collection[]
   noteLinks     NoteLink[]
+  attachments   Attachment[]
   activityLogs  ActivityLog[]
 
   @@map("users")
@@ -100,6 +101,7 @@ model Note {
   collections   CollectionNote[]
   outgoingLinks NoteLink[]       @relation("SourceNote")
   incomingLinks NoteLink[]       @relation("TargetNote")
+  attachments   Attachment[]
 
   @@index([userId, deletedAt, isArchived, updatedAt])
   @@index([userId, folderId])
@@ -176,6 +178,25 @@ model NoteLink {
   @@unique([sourceNoteId, targetNoteId])
   @@index([userId, targetNoteId])
   @@map("note_links")
+}
+
+model Attachment {
+  id              String   @id @default(uuid())
+  userId          String   @map("user_id")
+  noteId          String?  @map("note_id")
+  filename        String
+  originalName    String   @map("original_name")
+  mimeType        String   @map("mime_type")
+  sizeBytes       Int      @map("size_bytes")
+  storageKey      String   @map("storage_key")
+  storageProvider String   @default("local") @map("storage_provider")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  note Note? @relation(fields: [noteId], references: [id], onDelete: SetNull)
+
+  @@index([userId, noteId])
+  @@map("attachments")
 }
 
 model ActivityLog {

@@ -33,6 +33,7 @@ import {
   removeNoteFromCollection,
 } from '@/api/organization';
 import { NoteEditor } from '@/components/editor/NoteEditor';
+import { AttachmentsPanel } from '@/components/files/AttachmentsPanel';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
@@ -353,6 +354,9 @@ export function NoteDetailPage() {
             scheduleAutosave(title, md, json);
           }}
         />
+
+        {/* File Attachments & Previews */}
+        <AttachmentsPanel noteId={note.id} />
       </div>
 
       {/* Contextual Right Sidebar: Connections + Version History */}

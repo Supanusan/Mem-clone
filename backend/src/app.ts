@@ -9,6 +9,7 @@ import { env } from './config/env.js';
 import { logger } from './config/logger.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { authRouter } from './routes/auth.routes.js';
+import { filesRouter } from './routes/files.routes.js';
 import { healthRouter } from './routes/health.routes.js';
 import { dashboardRouter, notesRouter } from './routes/notes.routes.js';
 import { collectionsRouter, foldersRouter, graphRouter } from './routes/organization.routes.js';
@@ -44,6 +45,7 @@ export function createApp() {
   app.use('/api/v1/folders', foldersRouter);
   app.use('/api/v1/collections', collectionsRouter);
   app.use('/api/v1/graph', graphRouter);
+  app.use('/api/v1/files', filesRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
