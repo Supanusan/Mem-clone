@@ -74,8 +74,46 @@ describe('Stage 1 Security & Cross-User Isolation', () => {
     expect(scriptTxt.status).toBe(400);
   });
 
+  it('rejects malformed PNG, JPEG, GIF, and WebP images', async () => {
+    // Valid PNG magic bytes but truncated / missing IHDR & IEND
+    const malformedPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    const resPng = await request(app)
+      .post('/api/v1/files/upload')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .attach('file', malformedPng, { filename: 'bad.png', contentType: 'image/png' });
+    expect(resPng.status).toBe(400);
+
+    // Valid JPEG SOI bytes but missing EOI / frame markers
+    const malformedJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const resJpeg = await request(app)
+      .post('/api/v1/files/upload')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .attach('file', malformedJpeg, { filename: 'bad.jpg', contentType: 'image/jpeg' });
+    expect(resJpeg.status).toBe(400);
+
+    // Valid GIF89a header but 0x0 dimensions and no trailer 0x3B
+    const malformedGif = Buffer.from('GIF89a\x00\x00\x00\x00\x00\x00\x00\x00', 'binary');
+    const resGif = await request(app)
+      .post('/api/v1/files/upload')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .attach('file', malformedGif, { filename: 'bad.gif', contentType: 'image/gif' });
+    expect(resGif.status).toBe(400);
+
+    // Valid RIFF/WEBP header but mismatched RIFF size and missing VP8 chunk
+    const malformedWebp = Buffer.from('RIFF\xff\xff\x00\x00WEBPVPX0\x00\x00\x00\x00', 'binary');
+    const resWebp = await request(app)
+      .post('/api/v1/files/upload')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .attach('file', malformedWebp, { filename: 'bad.webp', contentType: 'image/webp' });
+    expect(resWebp.status).toBe(400);
+  });
+
   it('sets nosniff, restrictive CSP, and safe Content-Disposition on attachment responses', async () => {
-    const validPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    // Minimal valid 1x1 transparent PNG
+    const validPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+      'base64'
+    );
     const upPng = await request(app)
       .post('/api/v1/files/upload')
       .set('Authorization', `Bearer ${user1Token}`)

@@ -38,6 +38,139 @@ function startsWithBytes(buf: Buffer, bytes: number[]): boolean {
   return bytes.every((b, idx) => buf[idx] === b);
 }
 
+function validatePng(buffer: Buffer): void {
+  if (
+    buffer.length < 45 ||
+    !startsWithBytes(buffer, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  ) {
+    throw ApiError.badRequest('Malformed PNG image: invalid signature or size');
+  }
+
+  let offset = 8;
+  let sawIhdr = false;
+  let sawIend = false;
+
+  while (offset + 12 <= buffer.length) {
+    const length = buffer.readUInt32BE(offset);
+    const type = buffer.subarray(offset + 4, offset + 8).toString('ascii');
+    const chunkEnd = offset + 12 + length;
+
+    if (chunkEnd > buffer.length) {
+      throw ApiError.badRequest('Malformed PNG image: truncated chunk');
+    }
+
+    if (!sawIhdr) {
+      if (type !== 'IHDR' || length !== 13) {
+        throw ApiError.badRequest('Malformed PNG image: missing or invalid IHDR chunk');
+      }
+      const width = buffer.readUInt32BE(offset + 8);
+      const height = buffer.readUInt32BE(offset + 12);
+      if (width === 0 || height === 0) {
+        throw ApiError.badRequest('Malformed PNG image: invalid dimensions');
+      }
+      sawIhdr = true;
+    }
+
+    if (type === 'IEND') {
+      if (length !== 0) {
+        throw ApiError.badRequest('Malformed PNG image: invalid IEND chunk');
+      }
+      sawIend = true;
+      offset = chunkEnd;
+      break;
+    }
+
+    offset = chunkEnd;
+  }
+
+  if (!sawIhdr || !sawIend || offset !== buffer.length) {
+    throw ApiError.badRequest('Malformed PNG image: incomplete chunk structure');
+  }
+}
+
+function validateJpeg(buffer: Buffer): void {
+  if (buffer.length < 4 || !startsWithBytes(buffer, [0xff, 0xd8, 0xff])) {
+    throw ApiError.badRequest('Malformed JPEG image: invalid SOI header');
+  }
+
+  // Must end with EOI marker FF D9
+  if (buffer[buffer.length - 2] !== 0xff || buffer[buffer.length - 1] !== 0xd9) {
+    throw ApiError.badRequest('Malformed JPEG image: missing EOI marker');
+  }
+
+  // Walk markers to verify structural integrity (at least one SOF or SOS marker)
+  let offset = 2;
+  let foundFrameOrScan = false;
+  while (offset + 1 < buffer.length - 2) {
+    if (buffer[offset] !== 0xff) {
+      throw ApiError.badRequest('Malformed JPEG image: invalid marker alignment');
+    }
+    const marker = buffer[offset + 1]!;
+    if (marker === 0xd9) break;
+    if (marker === 0x00 || (marker >= 0xd0 && marker <= 0xd8)) {
+      offset += 2;
+      continue;
+    }
+    if (offset + 3 >= buffer.length) {
+      throw ApiError.badRequest('Malformed JPEG image: truncated segment');
+    }
+    const segLen = buffer.readUInt16BE(offset + 2);
+    if (segLen < 2 || offset + 2 + segLen > buffer.length) {
+      throw ApiError.badRequest('Malformed JPEG image: invalid segment length');
+    }
+    if ((marker >= 0xc0 && marker <= 0xc3) || marker === 0xda) {
+      foundFrameOrScan = true;
+      if (marker === 0xda) break; // SOS followed by entropy-coded data until EOI
+    }
+    offset += 2 + segLen;
+  }
+
+  if (!foundFrameOrScan) {
+    throw ApiError.badRequest('Malformed JPEG image: missing frame or scan data');
+  }
+}
+
+function validateGif(buffer: Buffer): void {
+  if (buffer.length < 14) {
+    throw ApiError.badRequest('Malformed GIF image: file too small');
+  }
+  const header = buffer.subarray(0, 6).toString('ascii');
+  if (header !== 'GIF87a' && header !== 'GIF89a') {
+    throw ApiError.badRequest('Malformed GIF image: invalid header');
+  }
+  const width = buffer.readUInt16LE(6);
+  const height = buffer.readUInt16LE(8);
+  if (width === 0 || height === 0) {
+    throw ApiError.badRequest('Malformed GIF image: invalid dimensions');
+  }
+  if (buffer[buffer.length - 1] !== 0x3b) {
+    throw ApiError.badRequest('Malformed GIF image: missing trailer');
+  }
+}
+
+function validateWebp(buffer: Buffer): void {
+  if (buffer.length < 20) {
+    throw ApiError.badRequest('Malformed WebP image: file too small');
+  }
+  const riff = buffer.subarray(0, 4).toString('ascii');
+  const webp = buffer.subarray(8, 12).toString('ascii');
+  if (riff !== 'RIFF' || webp !== 'WEBP') {
+    throw ApiError.badRequest('Malformed WebP image: invalid RIFF/WEBP header');
+  }
+  const riffSize = buffer.readUInt32LE(4);
+  if (riffSize + 8 !== buffer.length) {
+    throw ApiError.badRequest('Malformed WebP image: RIFF size mismatch');
+  }
+  const chunkFourCC = buffer.subarray(12, 16).toString('ascii');
+  if (!['VP8 ', 'VP8L', 'VP8X'].includes(chunkFourCC)) {
+    throw ApiError.badRequest('Malformed WebP image: missing VP8/VP8L/VP8X chunk');
+  }
+  const chunkSize = buffer.readUInt32LE(16);
+  if (20 + chunkSize > buffer.length) {
+    throw ApiError.badRequest('Malformed WebP image: truncated image chunk');
+  }
+}
+
 export function validateFileContent(mimeType: string, originalName: string, buffer: Buffer): void {
   const mime = mimeType.toLowerCase();
   if (!isAllowedUpload(mime, originalName)) {
@@ -49,33 +182,22 @@ export function validateFileContent(mimeType: string, originalName: string, buff
   }
 
   if (mime === 'image/png') {
-    if (!startsWithBytes(buffer, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
-      throw ApiError.badRequest('File content does not match PNG signature');
-    }
+    validatePng(buffer);
     return;
   }
 
   if (mime === 'image/jpeg') {
-    if (!startsWithBytes(buffer, [0xff, 0xd8, 0xff])) {
-      throw ApiError.badRequest('File content does not match JPEG signature');
-    }
+    validateJpeg(buffer);
     return;
   }
 
   if (mime === 'image/gif') {
-    const header = buffer.subarray(0, 6).toString('ascii');
-    if (header !== 'GIF87a' && header !== 'GIF89a') {
-      throw ApiError.badRequest('File content does not match GIF signature');
-    }
+    validateGif(buffer);
     return;
   }
 
   if (mime === 'image/webp') {
-    const riff = buffer.subarray(0, 4).toString('ascii');
-    const webp = buffer.subarray(8, 12).toString('ascii');
-    if (riff !== 'RIFF' || webp !== 'WEBP') {
-      throw ApiError.badRequest('File content does not match WebP signature');
-    }
+    validateWebp(buffer);
     return;
   }
 
