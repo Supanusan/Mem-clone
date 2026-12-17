@@ -7,9 +7,10 @@ import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import { env } from './config/env.js';
 import { logger } from './config/logger.js';
+import { csrfProtection } from './middleware/csrf.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { aiRouter } from './routes/ai.routes.js';
-import { authRouter } from './routes/auth.routes.js';
+import { createAuthRouter } from './routes/auth.routes.js';
 import { filesRouter } from './routes/files.routes.js';
 import { healthRouter } from './routes/health.routes.js';
 import { dashboardRouter, notesRouter } from './routes/notes.routes.js';
@@ -38,10 +39,11 @@ export function createApp() {
   app.use(express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());
+  app.use(csrfProtection);
   app.use(pinoHttp({ logger }));
 
   app.use('/api/v1/health', healthRouter);
-  app.use('/api/v1/auth', authRouter);
+  app.use('/api/v1/auth', createAuthRouter());
   app.use('/api/v1/notes', notesRouter);
   app.use('/api/v1/dashboard', dashboardRouter);
   app.use('/api/v1/folders', foldersRouter);

@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import multer from 'multer';
 import { ZodError } from 'zod';
 import { logger } from '../config/logger.js';
 import { ApiError } from '../utils/ApiError.js';
@@ -15,6 +16,13 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
 
   if (err instanceof ZodError) {
     return sendError(res, 400, 'VALIDATION_ERROR', 'Invalid request data', err.flatten().fieldErrors);
+  }
+
+  if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return sendError(res, 413, 'PAYLOAD_TOO_LARGE', 'File exceeds maximum allowed size');
+    }
+    return sendError(res, 400, 'UPLOAD_ERROR', err.message);
   }
 
   logger.error({ err, path: req.path, method: req.method }, 'Unhandled error');

@@ -35,12 +35,19 @@ const upload = multer({
 });
 
 const uuidParam = z.object({ id: z.string().uuid() });
+const listFilesQuerySchema = z.object({
+  noteId: z.string().uuid().optional(),
+});
+const uploadBodySchema = z.object({
+  noteId: z.string().uuid().optional(),
+});
 
 export const filesRouter = Router();
 filesRouter.use(requireAuth);
 
 filesRouter.get(
   '/',
+  validate({ query: listFilesQuerySchema }),
   asyncHandler(async (req, res) => {
     const noteId = typeof req.query.noteId === 'string' ? req.query.noteId : undefined;
     const files = await filesService.listAttachments(req.user!.id, noteId);
@@ -55,9 +62,17 @@ filesRouter.post(
     if (!req.file) {
       throw ApiError.badRequest('File is required');
     }
+    const rawNoteId =
+      typeof req.body?.noteId === 'string' && req.body.noteId.trim()
+        ? req.body.noteId.trim()
+        : undefined;
+    const parsedBody = uploadBodySchema.parse({ noteId: rawNoteId });
     validateFileContent(req.file.mimetype, req.file.originalname, req.file.buffer);
-    const noteId = typeof req.body?.noteId === 'string' && req.body.noteId ? req.body.noteId : undefined;
-    const attachment = await filesService.uploadAttachment(req.user!.id, req.file, noteId);
+    const attachment = await filesService.uploadAttachment(
+      req.user!.id,
+      req.file,
+      parsedBody.noteId
+    );
     return sendSuccess(res, attachment, 201);
   })
 );

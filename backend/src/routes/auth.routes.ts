@@ -1,9 +1,27 @@
 import { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
+import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import * as authController from '../controllers/auth.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
+
+const createAuthLimiter = () =>
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    handler: (_req, res) => {
+      res.status(429).json({
+        success: false,
+        error: {
+          code: 'RATE_LIMITED',
+          message: 'Too many authentication attempts. Please try again later.',
+        },
+      });
+    },
+  });
 
 const asyncHandler =
   (fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) =>
@@ -27,16 +45,24 @@ const changePasswordSchema = z.object({
   newPassword: z.string().min(8, 'New password must be at least 8 characters').max(128),
 });
 
-export const authRouter = Router();
+export function createAuthRouter() {
+  const router = Router();
+  const loginLimiter = createAuthLimiter();
+  const registerLimiter = createAuthLimiter();
 
-authRouter.post('/register', validate({ body: registerSchema }), asyncHandler(authController.register));
-authRouter.post('/login', validate({ body: loginSchema }), asyncHandler(authController.login));
-authRouter.post('/refresh', asyncHandler(authController.refresh));
-authRouter.post('/logout', asyncHandler(authController.logout));
-authRouter.get('/me', requireAuth, asyncHandler(authController.me));
-authRouter.patch(
-  '/password',
-  requireAuth,
-  validate({ body: changePasswordSchema }),
-  asyncHandler(authController.changePassword)
-);
+  router.post('/register', registerLimiter, validate({ body: registerSchema }), asyncHandler(authController.register));
+  router.post('/login', loginLimiter, validate({ body: loginSchema }), asyncHandler(authController.login));
+  router.post('/refresh', asyncHandler(authController.refresh));
+  router.post('/logout', asyncHandler(authController.logout));
+  router.get('/me', requireAuth, asyncHandler(authController.me));
+  router.patch(
+    '/password',
+    requireAuth,
+    validate({ body: changePasswordSchema }),
+    asyncHandler(authController.changePassword)
+  );
+
+  return router;
+}
+
+export const authRouter = createAuthRouter();
