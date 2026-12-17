@@ -106,6 +106,21 @@ describe('Stage 1 Security & Cross-User Isolation', () => {
       .set('Authorization', `Bearer ${user1Token}`)
       .attach('file', malformedWebp, { filename: 'bad.webp', contentType: 'image/webp' });
     expect(resWebp.status).toBe(400);
+
+    // Structurally plausible PNG (valid signature + IHDR + IEND) but missing IDAT chunk
+    const pngNoIdat = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+      0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde,
+      0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44,
+      0xae, 0x42, 0x60, 0x82,
+    ]);
+    const resNoIdat = await request(app)
+      .post('/api/v1/files/upload')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .attach('file', pngNoIdat, { filename: 'noidat.png', contentType: 'image/png' });
+    expect(resNoIdat.status).toBe(400);
   });
 
   it('sets nosniff, restrictive CSP, and safe Content-Disposition on attachment responses', async () => {

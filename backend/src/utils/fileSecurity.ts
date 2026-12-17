@@ -40,7 +40,7 @@ function startsWithBytes(buf: Buffer, bytes: number[]): boolean {
 
 function validatePng(buffer: Buffer): void {
   if (
-    buffer.length < 45 ||
+    buffer.length < 57 ||
     !startsWithBytes(buffer, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
   ) {
     throw ApiError.badRequest('Malformed PNG image: invalid signature or size');
@@ -48,6 +48,7 @@ function validatePng(buffer: Buffer): void {
 
   let offset = 8;
   let sawIhdr = false;
+  let sawIdat = false;
   let sawIend = false;
 
   while (offset + 12 <= buffer.length) {
@@ -65,10 +66,27 @@ function validatePng(buffer: Buffer): void {
       }
       const width = buffer.readUInt32BE(offset + 8);
       const height = buffer.readUInt32BE(offset + 12);
-      if (width === 0 || height === 0) {
-        throw ApiError.badRequest('Malformed PNG image: invalid dimensions');
+      const bitDepth = buffer[offset + 16]!;
+      const colorType = buffer[offset + 17]!;
+      const compression = buffer[offset + 18]!;
+      const filter = buffer[offset + 19]!;
+      const interlace = buffer[offset + 20]!;
+      if (
+        width === 0 ||
+        height === 0 ||
+        ![1, 2, 4, 8, 16].includes(bitDepth) ||
+        ![0, 2, 3, 4, 6].includes(colorType) ||
+        compression !== 0 ||
+        filter !== 0 ||
+        (interlace !== 0 && interlace !== 1)
+      ) {
+        throw ApiError.badRequest('Malformed PNG image: invalid IHDR metadata');
       }
       sawIhdr = true;
+    }
+
+    if (type === 'IDAT' && length > 0) {
+      sawIdat = true;
     }
 
     if (type === 'IEND') {
@@ -83,7 +101,7 @@ function validatePng(buffer: Buffer): void {
     offset = chunkEnd;
   }
 
-  if (!sawIhdr || !sawIend || offset !== buffer.length) {
+  if (!sawIhdr || !sawIdat || !sawIend || offset !== buffer.length) {
     throw ApiError.badRequest('Malformed PNG image: incomplete chunk structure');
   }
 }
@@ -93,14 +111,13 @@ function validateJpeg(buffer: Buffer): void {
     throw ApiError.badRequest('Malformed JPEG image: invalid SOI header');
   }
 
-  // Must end with EOI marker FF D9
   if (buffer[buffer.length - 2] !== 0xff || buffer[buffer.length - 1] !== 0xd9) {
     throw ApiError.badRequest('Malformed JPEG image: missing EOI marker');
   }
 
-  // Walk markers to verify structural integrity (at least one SOF or SOS marker)
   let offset = 2;
-  let foundFrameOrScan = false;
+  let sawSof = false;
+  let sawSos = false;
   while (offset + 1 < buffer.length - 2) {
     if (buffer[offset] !== 0xff) {
       throw ApiError.badRequest('Malformed JPEG image: invalid marker alignment');
@@ -118,20 +135,23 @@ function validateJpeg(buffer: Buffer): void {
     if (segLen < 2 || offset + 2 + segLen > buffer.length) {
       throw ApiError.badRequest('Malformed JPEG image: invalid segment length');
     }
-    if ((marker >= 0xc0 && marker <= 0xc3) || marker === 0xda) {
-      foundFrameOrScan = true;
-      if (marker === 0xda) break; // SOS followed by entropy-coded data until EOI
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      sawSof = true;
+    }
+    if (marker === 0xda) {
+      sawSos = true;
+      break;
     }
     offset += 2 + segLen;
   }
 
-  if (!foundFrameOrScan) {
+  if (!sawSof || !sawSos) {
     throw ApiError.badRequest('Malformed JPEG image: missing frame or scan data');
   }
 }
 
 function validateGif(buffer: Buffer): void {
-  if (buffer.length < 14) {
+  if (buffer.length < 24) {
     throw ApiError.badRequest('Malformed GIF image: file too small');
   }
   const header = buffer.subarray(0, 6).toString('ascii');
@@ -146,10 +166,25 @@ function validateGif(buffer: Buffer): void {
   if (buffer[buffer.length - 1] !== 0x3b) {
     throw ApiError.badRequest('Malformed GIF image: missing trailer');
   }
+
+  const packed = buffer[10]!;
+  let offset = 13;
+  if ((packed & 0x80) !== 0) {
+    const gctSize = 3 * (1 << ((packed & 0x07) + 1));
+    offset += gctSize;
+  }
+  if (offset >= buffer.length - 1) {
+    throw ApiError.badRequest('Malformed GIF image: truncated color table');
+  }
+
+  const nextByte = buffer[offset]!;
+  if (nextByte !== 0x2c && nextByte !== 0x21) {
+    throw ApiError.badRequest('Malformed GIF image: missing image or extension block');
+  }
 }
 
 function validateWebp(buffer: Buffer): void {
-  if (buffer.length < 20) {
+  if (buffer.length < 24) {
     throw ApiError.badRequest('Malformed WebP image: file too small');
   }
   const riff = buffer.subarray(0, 4).toString('ascii');
@@ -166,8 +201,8 @@ function validateWebp(buffer: Buffer): void {
     throw ApiError.badRequest('Malformed WebP image: missing VP8/VP8L/VP8X chunk');
   }
   const chunkSize = buffer.readUInt32LE(16);
-  if (20 + chunkSize > buffer.length) {
-    throw ApiError.badRequest('Malformed WebP image: truncated image chunk');
+  if (chunkSize === 0 || (chunkFourCC === 'VP8X' && chunkSize < 10) || 20 + chunkSize > buffer.length) {
+    throw ApiError.badRequest('Malformed WebP image: invalid or truncated image chunk');
   }
 }
 
