@@ -18,12 +18,13 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 interface NoteEditorProps {
+  noteId?: string;
   initialMarkdown: string;
   onChange: (markdown: string, json: unknown) => void;
   editable?: boolean;
 }
 
-export function NoteEditor({ initialMarkdown, onChange, editable = true }: NoteEditorProps) {
+export function NoteEditor({ noteId, initialMarkdown, onChange, editable = true }: NoteEditorProps) {
   const [markdownMode, setMarkdownMode] = useState(false);
   const [rawMarkdown, setRawMarkdown] = useState(initialMarkdown);
 
@@ -63,7 +64,7 @@ export function NoteEditor({ initialMarkdown, onChange, editable = true }: NoteE
       editor.commands.setContent(initialMarkdown);
       setRawMarkdown(initialMarkdown);
     }
-  }, [initialMarkdown, editor]);
+  }, [noteId, initialMarkdown, editor]);
 
   function toggleMarkdownView() {
     if (markdownMode && editor) {

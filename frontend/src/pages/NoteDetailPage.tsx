@@ -8,6 +8,7 @@ import {
   History,
   Layers,
   Link2,
+  PanelRight,
   Pin,
   RotateCcw,
   Sparkles,
@@ -39,6 +40,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
+type UpdatePayload = Parameters<typeof updateNote>[1];
+
 export function NoteDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -56,23 +59,46 @@ export function NoteDetailPage() {
   const [tagInput, setTagInput] = useState('');
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'unsaved'>('saved');
   const [showHistory, setShowHistory] = useState(false);
+  const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
   const [aiSummary, setAiSummary] = useState<string | null>(null);
   const [aiKeyPoints, setAiKeyPoints] = useState<string[] | null>(null);
   const [aiSuggestedTags, setAiSuggestedTags] = useState<string[] | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
 
   const hydratedIdRef = useRef<string | null>(null);
+  const activeNoteIdRef = useRef<string | undefined>(id);
   const saveTimerRef = useRef<number | null>(null);
+  const saveSeqRef = useRef(0);
+
+  // Clear pending autosave timer and reset transient UI state when switching notes or unmounting
+  useEffect(() => {
+    activeNoteIdRef.current = id;
+    hydratedIdRef.current = null;
+    setShowHistory(false);
+    setMobilePanelOpen(false);
+    setAiSummary(null);
+    setAiKeyPoints(null);
+    setAiSuggestedTags(null);
+    setTagInput('');
+    setSaveState('saved');
+
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  }, [id]);
 
   useEffect(() => {
-    if (note && hydratedIdRef.current !== note.id) {
+    if (note && note.id === id && hydratedIdRef.current !== note.id) {
       hydratedIdRef.current = note.id;
       setTitle(note.title);
       setMarkdown(note.contentMarkdown);
       setTags(note.tags.map((t) => t.name));
       setSaveState('saved');
     }
-  }, [note]);
+  }, [note, id]);
 
   const { data: versions } = useQuery({
     queryKey: ['note-versions', id],
@@ -89,14 +115,29 @@ export function NoteDetailPage() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: (payload: Parameters<typeof updateNote>[1]) => updateNote(id!, payload),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(['note', id], updated);
+    mutationFn: ({
+      targetId,
+      payload,
+    }: {
+      targetId: string;
+      payload: UpdatePayload;
+      seq: number;
+    }) => updateNote(targetId, payload),
+    onSuccess: (updated, variables) => {
+      // Update cache for the exact note that was saved, never another note
+      queryClient.setQueryData(['note', variables.targetId], updated);
       void queryClient.invalidateQueries({ queryKey: ['notes'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      void queryClient.invalidateQueries({ queryKey: ['note-connections', id] });
+      void queryClient.invalidateQueries({ queryKey: ['note-connections', variables.targetId] });
       void queryClient.invalidateQueries({ queryKey: ['knowledge-graph'] });
-      setSaveState('saved');
+
+      // Only mark as saved if user is still on the same note and no newer save is queued/in-flight
+      if (
+        activeNoteIdRef.current === variables.targetId &&
+        variables.seq === saveSeqRef.current
+      ) {
+        setSaveState('saved');
+      }
     },
   });
 
@@ -127,15 +168,33 @@ export function NoteDetailPage() {
     },
   });
 
+  function triggerUpdate(payload: UpdatePayload, targetId = id) {
+    if (!targetId) return;
+    const seq = ++saveSeqRef.current;
+    setSaveState('saving');
+    updateMutation.mutate({ targetId, payload, seq });
+  }
+
   function scheduleAutosave(nextTitle: string, nextMd: string, nextJson?: unknown) {
+    const targetId = id;
+    if (!targetId) return;
+    const seq = ++saveSeqRef.current;
     setSaveState('unsaved');
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
     saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      if (activeNoteIdRef.current !== targetId) return;
       setSaveState('saving');
       updateMutation.mutate({
-        title: nextTitle,
-        contentMarkdown: nextMd,
-        ...(nextJson !== undefined ? { contentJson: nextJson } : {}),
+        targetId,
+        seq,
+        payload: {
+          title: nextTitle,
+          contentMarkdown: nextMd,
+          ...(nextJson !== undefined ? { contentJson: nextJson } : {}),
+        },
       });
     }, 800);
   }
@@ -150,17 +209,224 @@ export function NoteDetailPage() {
     const nextTags = [...tags, clean];
     setTags(nextTags);
     setTagInput('');
-    updateMutation.mutate({ tags: nextTags });
+    triggerUpdate({ tags: nextTags });
   }
 
   function handleRemoveTag(name: string) {
     const nextTags = tags.filter((t) => t !== name);
     setTags(nextTags);
-    updateMutation.mutate({ tags: nextTags });
+    triggerUpdate({ tags: nextTags });
   }
 
   if (isLoading) return <p className="text-sm text-muted-foreground">Loading note...</p>;
   if (error || !note) return <p className="text-sm text-destructive">Note not found.</p>;
+
+  const contextualSidebarContent = (
+    <>
+      {showHistory && (
+        <div className="rounded-lg border bg-card p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-medium">Version History</h2>
+            <Button variant="ghost" size="icon" onClick={() => setShowHistory(false)}>
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+          <div className="space-y-2 max-h-72 overflow-y-auto">
+            {versions?.map((v) => (
+              <div key={v.id} className="rounded-md border p-2.5 text-xs space-y-1.5">
+                <div className="flex items-center justify-between font-medium">
+                  <span>v{v.versionNumber}</span>
+                  <span className="text-muted-foreground">
+                    {new Date(v.createdAt).toLocaleString()}
+                  </span>
+                </div>
+                <div className="text-muted-foreground line-clamp-2">{v.title}</div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="w-full h-7 text-xs"
+                  onClick={() => restoreVersionMutation.mutate(v.id)}
+                >
+                  Restore this version
+                </Button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="rounded-lg border bg-card p-4 space-y-4">
+        <div className="space-y-2">
+          <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <Link2 className="h-3.5 w-3.5" /> Backlinks ({connections?.backlinks.length ?? 0})
+          </h2>
+          {connections?.backlinks.length ? (
+            <div className="space-y-1.5">
+              {connections.backlinks.map((b) => (
+                <Link
+                  key={b.id}
+                  to={`/notes/${b.id}`}
+                  className="block rounded-md border p-2 text-xs hover:bg-accent"
+                >
+                  <div className="font-medium">{b.title}</div>
+                  <div className="text-muted-foreground line-clamp-1">{b.excerpt}</div>
+                </Link>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              No notes link here yet. Reference via [[{note.title}]].
+            </p>
+          )}
+        </div>
+
+        <div className="space-y-2 border-t pt-3">
+          <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <ArrowUpRight className="h-3.5 w-3.5" /> Outgoing Links (
+            {connections?.outgoingLinks.length ?? 0})
+          </h2>
+          {connections?.outgoingLinks.length ? (
+            <div className="space-y-1">
+              {connections.outgoingLinks.map((o) => (
+                <Link
+                  key={o.id}
+                  to={`/notes/${o.id}`}
+                  className="block rounded px-2 py-1 text-xs font-medium hover:bg-accent"
+                >
+                  → {o.title}
+                </Link>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">Use [[Note Title]] to link notes.</p>
+          )}
+        </div>
+
+        <div className="space-y-2 border-t pt-3">
+          <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <Sparkles className="h-3.5 w-3.5" /> AI Assistant
+          </h2>
+          <div className="flex flex-wrap gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs"
+              disabled={aiLoading}
+              onClick={async () => {
+                setAiLoading(true);
+                try {
+                  const res = await summarizeNoteAI(note.id);
+                  setAiSummary(res.summary);
+                } finally {
+                  setAiLoading(false);
+                }
+              }}
+            >
+              Summarize
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs"
+              disabled={aiLoading}
+              onClick={async () => {
+                setAiLoading(true);
+                try {
+                  const res = await extractKeyInfoAI(note.id);
+                  setAiKeyPoints(res.keyPoints);
+                } finally {
+                  setAiLoading(false);
+                }
+              }}
+            >
+              Extract
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs"
+              disabled={aiLoading}
+              onClick={async () => {
+                setAiLoading(true);
+                try {
+                  const res = await suggestTagsAI(note.id);
+                  setAiSuggestedTags(res.tags);
+                } finally {
+                  setAiLoading(false);
+                }
+              }}
+            >
+              Suggest Tags
+            </Button>
+          </div>
+
+          {aiSummary && (
+            <div className="rounded-md bg-muted/50 p-2.5 text-xs leading-relaxed">
+              <div className="font-medium mb-1">Summary</div>
+              {aiSummary}
+            </div>
+          )}
+
+          {aiKeyPoints && (
+            <div className="rounded-md bg-muted/50 p-2.5 text-xs space-y-1">
+              <div className="font-medium">Key Takeaways</div>
+              <ul className="list-disc pl-4 space-y-0.5">
+                {aiKeyPoints.map((pt, i) => (
+                  <li key={i}>{pt}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {aiSuggestedTags && aiSuggestedTags.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {aiSuggestedTags.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => {
+                    if (!tags.includes(t)) {
+                      const next = [...tags, t];
+                      setTags(next);
+                      triggerUpdate({ tags: next });
+                    }
+                    setAiSuggestedTags((prev) => prev?.filter((x) => x !== t) ?? null);
+                  }}
+                  className="rounded-full border border-dashed px-2 py-0.5 text-[11px] hover:bg-accent"
+                >
+                  + #{t}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-2 border-t pt-3">
+          <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <Sparkles className="h-3.5 w-3.5" /> Related Notes
+          </h2>
+          {connections?.relatedNotes.length ? (
+            <div className="space-y-1.5">
+              {connections.relatedNotes.map((r) => (
+                <Link
+                  key={r.id}
+                  to={`/notes/${r.id}`}
+                  className="block rounded-md bg-muted/40 p-2 text-xs hover:bg-accent"
+                >
+                  <div className="font-medium">{r.title}</div>
+                </Link>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">Add tags or folders to discover related notes.</p>
+          )}
+        </div>
+      </div>
+    </>
+  );
 
   return (
     <div className="mx-auto flex max-w-5xl gap-6">
@@ -183,7 +449,7 @@ export function NoteDetailPage() {
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => updateMutation.mutate({ isPinned: !note.isPinned })}
+              onClick={() => triggerUpdate({ isPinned: !note.isPinned })}
               title={note.isPinned ? 'Unpin' : 'Pin'}
             >
               <Pin className={cn('h-4 w-4', note.isPinned && 'text-amber-500')} />
@@ -191,7 +457,7 @@ export function NoteDetailPage() {
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => updateMutation.mutate({ isFavorite: !note.isFavorite })}
+              onClick={() => triggerUpdate({ isFavorite: !note.isFavorite })}
               title={note.isFavorite ? 'Remove favorite' : 'Favorite'}
             >
               <Star
@@ -201,7 +467,7 @@ export function NoteDetailPage() {
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => updateMutation.mutate({ isArchived: !note.isArchived })}
+              onClick={() => triggerUpdate({ isArchived: !note.isArchived })}
               title={note.isArchived ? 'Unarchive' : 'Archive'}
             >
               <Archive className={cn('h-4 w-4', note.isArchived && 'text-primary')} />
@@ -209,10 +475,26 @@ export function NoteDetailPage() {
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => setShowHistory(!showHistory)}
+              onClick={() => {
+                setShowHistory((prev) => {
+                  const next = !prev;
+                  if (next) setMobilePanelOpen(true);
+                  return next;
+                });
+              }}
               title="Version History"
             >
               <History className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="xl:hidden"
+              onClick={() => setMobilePanelOpen(true)}
+              aria-label="Open connections and AI panel"
+              title="Connections & AI"
+            >
+              <PanelRight className="h-4 w-4" />
             </Button>
             {note.deletedAt ? (
               <>
@@ -261,9 +543,7 @@ export function NoteDetailPage() {
             <Folder className="h-3.5 w-3.5 text-muted-foreground" />
             <select
               value={note.folderId ?? ''}
-              onChange={(e) =>
-                updateMutation.mutate({ folderId: e.target.value || null })
-              }
+              onChange={(e) => triggerUpdate({ folderId: e.target.value || null })}
               className="rounded-md border bg-background px-2 py-1 text-xs focus:outline-none"
             >
               <option value="">No folder</option>
@@ -352,6 +632,8 @@ export function NoteDetailPage() {
 
         {/* Rich-Text / Markdown Editor */}
         <NoteEditor
+          key={note.id}
+          noteId={note.id}
           initialMarkdown={note.contentMarkdown}
           editable={!note.deletedAt}
           onChange={(md, json) => {
@@ -364,211 +646,38 @@ export function NoteDetailPage() {
         <AttachmentsPanel noteId={note.id} />
       </div>
 
-      {/* Contextual Right Sidebar: Connections + Version History */}
+      {/* Desktop Contextual Right Sidebar */}
       <aside className="hidden xl:flex w-72 shrink-0 flex-col gap-4">
-        {showHistory && (
-          <div className="rounded-lg border bg-card p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-medium">Version History</h2>
-              <Button variant="ghost" size="icon" onClick={() => setShowHistory(false)}>
+        {contextualSidebarContent}
+      </aside>
+
+      {/* Mobile & Tablet Contextual Drawer */}
+      {mobilePanelOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/50 xl:hidden"
+          onClick={() => setMobilePanelOpen(false)}
+        >
+          <aside
+            role="dialog"
+            aria-label="Note details and connections"
+            className="flex h-full w-80 max-w-[90vw] flex-col gap-4 overflow-y-auto border-l bg-background p-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b pb-2">
+              <span className="text-sm font-semibold">Connections &amp; AI</span>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setMobilePanelOpen(false)}
+                aria-label="Close connections panel"
+              >
                 <X className="h-4 w-4" />
               </Button>
             </div>
-            <div className="space-y-2 max-h-72 overflow-y-auto">
-              {versions?.map((v) => (
-                <div key={v.id} className="rounded-md border p-2.5 text-xs space-y-1.5">
-                  <div className="flex items-center justify-between font-medium">
-                    <span>v{v.versionNumber}</span>
-                    <span className="text-muted-foreground">
-                      {new Date(v.createdAt).toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="text-muted-foreground line-clamp-2">{v.title}</div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="w-full h-7 text-xs"
-                    onClick={() => restoreVersionMutation.mutate(v.id)}
-                  >
-                    Restore this version
-                  </Button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="rounded-lg border bg-card p-4 space-y-4">
-          <div className="space-y-2">
-            <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Link2 className="h-3.5 w-3.5" /> Backlinks ({connections?.backlinks.length ?? 0})
-            </h2>
-            {connections?.backlinks.length ? (
-              <div className="space-y-1.5">
-                {connections.backlinks.map((b) => (
-                  <Link
-                    key={b.id}
-                    to={`/notes/${b.id}`}
-                    className="block rounded-md border p-2 text-xs hover:bg-accent"
-                  >
-                    <div className="font-medium">{b.title}</div>
-                    <div className="text-muted-foreground line-clamp-1">{b.excerpt}</div>
-                  </Link>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                No notes link here yet. Reference via [[{note.title}]].
-              </p>
-            )}
-          </div>
-
-          <div className="space-y-2 border-t pt-3">
-            <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <ArrowUpRight className="h-3.5 w-3.5" /> Outgoing Links (
-              {connections?.outgoingLinks.length ?? 0})
-            </h2>
-            {connections?.outgoingLinks.length ? (
-              <div className="space-y-1">
-                {connections.outgoingLinks.map((o) => (
-                  <Link
-                    key={o.id}
-                    to={`/notes/${o.id}`}
-                    className="block rounded px-2 py-1 text-xs font-medium hover:bg-accent"
-                  >
-                    → {o.title}
-                  </Link>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">Use [[Note Title]] to link notes.</p>
-            )}
-          </div>
-
-          <div className="space-y-2 border-t pt-3">
-            <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Sparkles className="h-3.5 w-3.5" /> AI Assistant
-            </h2>
-            <div className="flex flex-wrap gap-1.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 text-xs"
-                disabled={aiLoading}
-                onClick={async () => {
-                  setAiLoading(true);
-                  try {
-                    const res = await summarizeNoteAI(note.id);
-                    setAiSummary(res.summary);
-                  } finally {
-                    setAiLoading(false);
-                  }
-                }}
-              >
-                Summarize
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 text-xs"
-                disabled={aiLoading}
-                onClick={async () => {
-                  setAiLoading(true);
-                  try {
-                    const res = await extractKeyInfoAI(note.id);
-                    setAiKeyPoints(res.keyPoints);
-                  } finally {
-                    setAiLoading(false);
-                  }
-                }}
-              >
-                Extract
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 text-xs"
-                disabled={aiLoading}
-                onClick={async () => {
-                  setAiLoading(true);
-                  try {
-                    const res = await suggestTagsAI(note.id);
-                    setAiSuggestedTags(res.tags);
-                  } finally {
-                    setAiLoading(false);
-                  }
-                }}
-              >
-                Suggest Tags
-              </Button>
-            </div>
-
-            {aiSummary && (
-              <div className="rounded-md bg-muted/50 p-2.5 text-xs leading-relaxed">
-                <div className="font-medium mb-1">Summary</div>
-                {aiSummary}
-              </div>
-            )}
-
-            {aiKeyPoints && (
-              <div className="rounded-md bg-muted/50 p-2.5 text-xs space-y-1">
-                <div className="font-medium">Key Takeaways</div>
-                <ul className="list-disc pl-4 space-y-0.5">
-                  {aiKeyPoints.map((pt, i) => (
-                    <li key={i}>{pt}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {aiSuggestedTags && aiSuggestedTags.length > 0 && (
-              <div className="flex flex-wrap gap-1">
-                {aiSuggestedTags.map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => {
-                      if (!tags.includes(t)) {
-                        const next = [...tags, t];
-                        setTags(next);
-                        updateMutation.mutate({ tags: next });
-                      }
-                      setAiSuggestedTags((prev) => prev?.filter((x) => x !== t) ?? null);
-                    }}
-                    className="rounded-full border border-dashed px-2 py-0.5 text-[11px] hover:bg-accent"
-                  >
-                    + #{t}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="space-y-2 border-t pt-3">
-            <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Sparkles className="h-3.5 w-3.5" /> Related Notes
-            </h2>
-            {connections?.relatedNotes.length ? (
-              <div className="space-y-1.5">
-                {connections.relatedNotes.map((r) => (
-                  <Link
-                    key={r.id}
-                    to={`/notes/${r.id}`}
-                    className="block rounded-md bg-muted/40 p-2 text-xs hover:bg-accent"
-                  >
-                    <div className="font-medium">{r.title}</div>
-                  </Link>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">Add tags or folders to discover related notes.</p>
-            )}
-          </div>
+            {contextualSidebarContent}
+          </aside>
         </div>
-      </aside>
+      )}
     </div>
   );
 }
