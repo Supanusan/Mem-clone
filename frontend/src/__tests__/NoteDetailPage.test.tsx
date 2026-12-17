@@ -323,4 +323,50 @@ describe('NoteDetailPage Stage 3 Fixes', () => {
     expect(qc.getQueryData<NoteItem>(['note', 'note-a'])?.isFavorite).toBe(true);
     expect(screen.getByText('Saved')).toBeInTheDocument();
   });
+
+  it('drops superseded pending autosave when an immediate update is triggered before the timer fires', async () => {
+    const noteA = makeNote('note-a', 'Initial');
+
+    let resolveImmediate!: (v: NoteItem) => void;
+    const immediatePromise = new Promise<NoteItem>((r) => {
+      resolveImmediate = r;
+    });
+
+    mockFetchNote.mockResolvedValue(noteA);
+    mockUpdateNote.mockReturnValueOnce(immediatePromise);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <Harness initialPath="/notes/note-a" />
+      </QueryClientProvider>
+    );
+
+    const titleInput = await screen.findByDisplayValue('Initial');
+
+    // 1. Schedule autosave seq 1
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.change(titleInput, { target: { value: 'Autosave Seq 1' } });
+
+    // 2. Trigger immediate update seq 2 before timer fires
+    fireEvent.click(screen.getByTitle('Pin'));
+    await waitFor(() => expect(mockUpdateNote).toHaveBeenCalledTimes(1));
+    expect(mockUpdateNote).toHaveBeenCalledWith('note-a', { isPinned: true });
+
+    // 3. Allow the old autosave timer to fire — superseded seq 1 must NOT start a mutation
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    vi.useRealTimers();
+    expect(mockUpdateNote).toHaveBeenCalledTimes(1);
+
+    // 4. Resolve seq 2 — cache and save indicator reflect seq 2
+    await act(async () => {
+      resolveImmediate({ ...noteA, isPinned: true, title: 'Immediate Seq 2' });
+      await Promise.resolve();
+    });
+    expect(qc.getQueryData<NoteItem>(['note', 'note-a'])?.title).toBe('Immediate Seq 2');
+    expect(qc.getQueryData<NoteItem>(['note', 'note-a'])?.isPinned).toBe(true);
+    expect(screen.getByText('Saved')).toBeInTheDocument();
+  });
 });

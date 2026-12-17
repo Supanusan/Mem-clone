@@ -139,7 +139,10 @@ export function NoteDetailPage() {
         return;
       }
 
-      latestCompletedSeqByNoteRef.current.set(variables.targetId, variables.seq);
+      latestCompletedSeqByNoteRef.current.set(
+        variables.targetId,
+        Math.max(lastCompleted, variables.seq)
+      );
       queryClient.setQueryData(['note', variables.targetId], updated);
       void queryClient.invalidateQueries({ queryKey: ['notes'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
@@ -183,10 +186,15 @@ export function NoteDetailPage() {
     },
   });
 
+  function markSeqStarted(targetId: string, seq: number) {
+    const prev = latestStartedSeqByNoteRef.current.get(targetId) ?? 0;
+    latestStartedSeqByNoteRef.current.set(targetId, Math.max(prev, seq));
+  }
+
   function triggerUpdate(payload: UpdatePayload, targetId = id) {
     if (!targetId) return;
     const seq = nextSeqForNote(targetId);
-    latestStartedSeqByNoteRef.current.set(targetId, seq);
+    markSeqStarted(targetId, seq);
     setSaveState('saving');
     updateMutation.mutate({ targetId, payload, seq });
   }
@@ -202,7 +210,12 @@ export function NoteDetailPage() {
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
       if (activeNoteIdRef.current !== targetId) return;
-      latestStartedSeqByNoteRef.current.set(targetId, seq);
+      const latestScheduled = latestScheduledSeqByNoteRef.current.get(targetId) ?? 0;
+      const latestStarted = latestStartedSeqByNoteRef.current.get(targetId) ?? 0;
+      if (seq < latestScheduled || seq <= latestStarted) {
+        return;
+      }
+      markSeqStarted(targetId, seq);
       setSaveState('saving');
       updateMutation.mutate({
         targetId,
