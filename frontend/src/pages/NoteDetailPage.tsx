@@ -68,7 +68,14 @@ export function NoteDetailPage() {
   const hydratedIdRef = useRef<string | null>(null);
   const activeNoteIdRef = useRef<string | undefined>(id);
   const saveTimerRef = useRef<number | null>(null);
-  const saveSeqRef = useRef(0);
+  const latestScheduledSeqByNoteRef = useRef<Map<string, number>>(new Map());
+  const latestCompletedSeqByNoteRef = useRef<Map<string, number>>(new Map());
+
+  function nextSeqForNote(targetId: string): number {
+    const next = (latestScheduledSeqByNoteRef.current.get(targetId) ?? 0) + 1;
+    latestScheduledSeqByNoteRef.current.set(targetId, next);
+    return next;
+  }
 
   // Clear pending autosave timer and reset transient UI state when switching notes or unmounting
   useEffect(() => {
@@ -124,17 +131,23 @@ export function NoteDetailPage() {
       seq: number;
     }) => updateNote(targetId, payload),
     onSuccess: (updated, variables) => {
-      // Update cache for the exact note that was saved, never another note
+      const lastCompleted = latestCompletedSeqByNoteRef.current.get(variables.targetId) ?? 0;
+      if (variables.seq < lastCompleted) {
+        // Ignore stale out-of-order response so it cannot overwrite newer cached content
+        return;
+      }
+
+      latestCompletedSeqByNoteRef.current.set(variables.targetId, variables.seq);
       queryClient.setQueryData(['note', variables.targetId], updated);
       void queryClient.invalidateQueries({ queryKey: ['notes'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       void queryClient.invalidateQueries({ queryKey: ['note-connections', variables.targetId] });
       void queryClient.invalidateQueries({ queryKey: ['knowledge-graph'] });
 
-      // Only mark as saved if user is still on the same note and no newer save is queued/in-flight
+      const latestScheduled = latestScheduledSeqByNoteRef.current.get(variables.targetId) ?? 0;
       if (
         activeNoteIdRef.current === variables.targetId &&
-        variables.seq === saveSeqRef.current
+        variables.seq === latestScheduled
       ) {
         setSaveState('saved');
       }
@@ -170,7 +183,7 @@ export function NoteDetailPage() {
 
   function triggerUpdate(payload: UpdatePayload, targetId = id) {
     if (!targetId) return;
-    const seq = ++saveSeqRef.current;
+    const seq = nextSeqForNote(targetId);
     setSaveState('saving');
     updateMutation.mutate({ targetId, payload, seq });
   }
@@ -178,7 +191,7 @@ export function NoteDetailPage() {
   function scheduleAutosave(nextTitle: string, nextMd: string, nextJson?: unknown) {
     const targetId = id;
     if (!targetId) return;
-    const seq = ++saveSeqRef.current;
+    const seq = nextSeqForNote(targetId);
     setSaveState('unsaved');
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);

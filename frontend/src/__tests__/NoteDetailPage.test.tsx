@@ -61,17 +61,22 @@ function makeNote(id: string, title: string): NoteItem {
 }
 
 function Harness({ initialPath }: { initialPath: string }) {
-  function NavButton() {
+  function NavButtons() {
     const navigate = useNavigate();
     return (
-      <button type="button" onClick={() => navigate('/notes/note-b')}>
-        Switch to Note B
-      </button>
+      <div>
+        <button type="button" onClick={() => navigate('/notes/note-a')}>
+          Switch to Note A
+        </button>
+        <button type="button" onClick={() => navigate('/notes/note-b')}>
+          Switch to Note B
+        </button>
+      </div>
     );
   }
   return (
     <MemoryRouter initialEntries={[initialPath]}>
-      <NavButton />
+      <NavButtons />
       <Routes>
         <Route path="/notes/:id" element={<NoteDetailPage />} />
       </Routes>
@@ -198,5 +203,120 @@ describe('NoteDetailPage Stage 3 Fixes', () => {
 
     fireEvent.click(screen.getByLabelText('Close connections panel'));
     expect(screen.queryByRole('dialog', { name: 'Note details and connections' })).not.toBeInTheDocument();
+  });
+
+  it('prevents an older out-of-order save response from overwriting newer cached content on the same note', async () => {
+    const noteA = makeNote('note-a', 'Initial Title');
+
+    let resolveSaveA!: (v: NoteItem) => void;
+    let resolveSaveB!: (v: NoteItem) => void;
+    const saveAPromise = new Promise<NoteItem>((r) => {
+      resolveSaveA = r;
+    });
+    const saveBPromise = new Promise<NoteItem>((r) => {
+      resolveSaveB = r;
+    });
+
+    mockFetchNote.mockResolvedValue(noteA);
+    mockUpdateNote
+      .mockReturnValueOnce(saveAPromise)
+      .mockReturnValueOnce(saveBPromise);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <Harness initialPath="/notes/note-a" />
+      </QueryClientProvider>
+    );
+
+    const titleInput = await screen.findByDisplayValue('Initial Title');
+
+    // Start Save A (older content) via autosave
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.change(titleInput, { target: { value: 'Older Save A' } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(850);
+    });
+
+    // Start Save B (newer content) via autosave
+    fireEvent.change(titleInput, { target: { value: 'Newer Save B' } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(850);
+    });
+    vi.useRealTimers();
+
+    expect(mockUpdateNote).toHaveBeenCalledTimes(2);
+
+    // Resolve Save B first
+    await act(async () => {
+      resolveSaveB({ ...noteA, title: 'Newer Save B' });
+      await Promise.resolve();
+    });
+    expect(qc.getQueryData<NoteItem>(['note', 'note-a'])?.title).toBe('Newer Save B');
+
+    // Resolve older Save A afterwards — must NOT overwrite Save B in cache
+    await act(async () => {
+      resolveSaveA({ ...noteA, title: 'Older Save A' });
+      await Promise.resolve();
+    });
+    expect(qc.getQueryData<NoteItem>(['note', 'note-a'])?.title).toBe('Newer Save B');
+  });
+
+  it('does not mark note as Saved when an outdated response arrives after switching away and back', async () => {
+    const noteA = makeNote('note-a', 'Note A');
+    const noteB = makeNote('note-b', 'Note B');
+
+    let resolveSave1!: (v: NoteItem) => void;
+    let resolveSave2!: (v: NoteItem) => void;
+    const save1Promise = new Promise<NoteItem>((r) => {
+      resolveSave1 = r;
+    });
+    const save2Promise = new Promise<NoteItem>((r) => {
+      resolveSave2 = r;
+    });
+
+    mockFetchNote.mockImplementation(async (id: string) => (id === 'note-a' ? noteA : noteB));
+    mockUpdateNote
+      .mockReturnValueOnce(save1Promise)
+      .mockReturnValueOnce(save2Promise);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <Harness initialPath="/notes/note-a" />
+      </QueryClientProvider>
+    );
+
+    await screen.findByDisplayValue('Note A');
+
+    // Trigger Save 1 on Note A
+    fireEvent.click(screen.getByTitle('Pin'));
+    await waitFor(() => expect(mockUpdateNote).toHaveBeenCalledTimes(1));
+
+    // Switch to Note B, then switch back to Note A while Save 1 is still in flight
+    fireEvent.click(screen.getByText('Switch to Note B'));
+    await screen.findByDisplayValue('Note B');
+    fireEvent.click(screen.getByText('Switch to Note A'));
+    await screen.findByDisplayValue('Note A');
+
+    // Trigger Save 2 on Note A
+    fireEvent.click(screen.getByTitle('Favorite'));
+    await waitFor(() => expect(mockUpdateNote).toHaveBeenCalledTimes(2));
+    expect(screen.getByText('Saving...')).toBeInTheDocument();
+
+    // Resolve outdated Save 1 — must NOT mark Note A as Saved
+    await act(async () => {
+      resolveSave1({ ...noteA, isPinned: true });
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('Saved')).not.toBeInTheDocument();
+    expect(screen.getByText('Saving...')).toBeInTheDocument();
+
+    // Resolve latest Save 2 — now Note A becomes Saved
+    await act(async () => {
+      resolveSave2({ ...noteA, isPinned: true, isFavorite: true });
+      await Promise.resolve();
+    });
+    expect(screen.getByText('Saved')).toBeInTheDocument();
   });
 });
