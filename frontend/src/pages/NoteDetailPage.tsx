@@ -69,6 +69,7 @@ export function NoteDetailPage() {
   const activeNoteIdRef = useRef<string | undefined>(id);
   const saveTimerRef = useRef<number | null>(null);
   const latestScheduledSeqByNoteRef = useRef<Map<string, number>>(new Map());
+  const latestStartedSeqByNoteRef = useRef<Map<string, number>>(new Map());
   const latestCompletedSeqByNoteRef = useRef<Map<string, number>>(new Map());
 
   function nextSeqForNote(targetId: string): number {
@@ -131,9 +132,10 @@ export function NoteDetailPage() {
       seq: number;
     }) => updateNote(targetId, payload),
     onSuccess: (updated, variables) => {
+      const latestStarted = latestStartedSeqByNoteRef.current.get(variables.targetId) ?? 0;
       const lastCompleted = latestCompletedSeqByNoteRef.current.get(variables.targetId) ?? 0;
-      if (variables.seq < lastCompleted) {
-        // Ignore stale out-of-order response so it cannot overwrite newer cached content
+      if (variables.seq < latestStarted || variables.seq < lastCompleted) {
+        // Ignore stale response when a newer mutation for this note is already in flight or completed
         return;
       }
 
@@ -184,6 +186,7 @@ export function NoteDetailPage() {
   function triggerUpdate(payload: UpdatePayload, targetId = id) {
     if (!targetId) return;
     const seq = nextSeqForNote(targetId);
+    latestStartedSeqByNoteRef.current.set(targetId, seq);
     setSaveState('saving');
     updateMutation.mutate({ targetId, payload, seq });
   }
@@ -199,6 +202,7 @@ export function NoteDetailPage() {
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
       if (activeNoteIdRef.current !== targetId) return;
+      latestStartedSeqByNoteRef.current.set(targetId, seq);
       setSaveState('saving');
       updateMutation.mutate({
         targetId,

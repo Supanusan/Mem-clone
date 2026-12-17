@@ -304,19 +304,23 @@ describe('NoteDetailPage Stage 3 Fixes', () => {
     await waitFor(() => expect(mockUpdateNote).toHaveBeenCalledTimes(2));
     expect(screen.getByText('Saving...')).toBeInTheDocument();
 
-    // Resolve outdated Save 1 — must NOT mark Note A as Saved
+    // Resolve outdated Save 1 before Save 2 — must NOT overwrite cache or mark Note A as Saved
     await act(async () => {
-      resolveSave1({ ...noteA, isPinned: true });
+      resolveSave1({ ...noteA, isPinned: true, title: 'Stale Save 1' });
       await Promise.resolve();
     });
+    expect(qc.getQueryData<NoteItem>(['note', 'note-a'])?.title).toBe('Note A');
+    expect(qc.getQueryData<NoteItem>(['note', 'note-a'])?.isPinned).toBe(false);
     expect(screen.queryByText('Saved')).not.toBeInTheDocument();
     expect(screen.getByText('Saving...')).toBeInTheDocument();
 
-    // Resolve latest Save 2 — now Note A becomes Saved
+    // Resolve latest Save 2 — cache gets Save 2's result and UI becomes Saved
     await act(async () => {
-      resolveSave2({ ...noteA, isPinned: true, isFavorite: true });
+      resolveSave2({ ...noteA, isPinned: true, isFavorite: true, title: 'Latest Save 2' });
       await Promise.resolve();
     });
+    expect(qc.getQueryData<NoteItem>(['note', 'note-a'])?.title).toBe('Latest Save 2');
+    expect(qc.getQueryData<NoteItem>(['note', 'note-a'])?.isFavorite).toBe(true);
     expect(screen.getByText('Saved')).toBeInTheDocument();
   });
 });
