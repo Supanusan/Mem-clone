@@ -6,6 +6,9 @@ import { fetchTags } from '@/api/notes';
 import { fetchFolders } from '@/api/organization';
 import { searchNotes } from '@/api/search';
 import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
+
+const PAGE_SIZE = 20;
 
 export function SearchPage() {
   const [q, setQ] = useState('');
@@ -14,12 +17,13 @@ export function SearchPage() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [mode, setMode] = useState<'hybrid' | 'fulltext' | 'semantic'>('hybrid');
+  const [page, setPage] = useState(1);
 
   const { data: tags } = useQuery({ queryKey: ['tags'], queryFn: fetchTags });
   const { data: folders } = useQuery({ queryKey: ['folders'], queryFn: fetchFolders });
 
   const { data, isFetching } = useQuery({
-    queryKey: ['global-search', q, tag, folderId, from, to, mode],
+    queryKey: ['global-search', q, tag, folderId, from, to, mode, page],
     queryFn: () =>
       searchNotes({
         q: q.trim() || undefined,
@@ -28,8 +32,15 @@ export function SearchPage() {
         from: from || undefined,
         to: to || undefined,
         mode,
+        page,
+        limit: PAGE_SIZE,
       }),
   });
+
+  const updateFilter = <T,>(setter: (value: T) => void, value: T) => {
+    setter(value);
+    setPage(1);
+  };
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -50,13 +61,12 @@ export function SearchPage() {
         )}
       </div>
 
-      {/* Search Bar & Filters */}
       <div className="rounded-xl border bg-card p-4 space-y-3">
         <div className="relative">
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => updateFilter(setQ, e.target.value)}
             placeholder="Search notes by keywords, concepts, or phrases..."
             className="pl-9"
           />
@@ -65,7 +75,7 @@ export function SearchPage() {
         <div className="grid gap-3 sm:grid-cols-5 text-xs">
           <select
             value={mode}
-            onChange={(e) => setMode(e.target.value as 'hybrid' | 'fulltext' | 'semantic')}
+            onChange={(e) => updateFilter(setMode, e.target.value as 'hybrid' | 'fulltext' | 'semantic')}
             className="h-9 rounded-md border bg-background px-2"
           >
             <option value="hybrid">Hybrid Mode</option>
@@ -75,7 +85,7 @@ export function SearchPage() {
 
           <select
             value={tag}
-            onChange={(e) => setTag(e.target.value)}
+            onChange={(e) => updateFilter(setTag, e.target.value)}
             className="h-9 rounded-md border bg-background px-2"
           >
             <option value="">All Tags</option>
@@ -88,7 +98,7 @@ export function SearchPage() {
 
           <select
             value={folderId}
-            onChange={(e) => setFolderId(e.target.value)}
+            onChange={(e) => updateFilter(setFolderId, e.target.value)}
             className="h-9 rounded-md border bg-background px-2"
           >
             <option value="">All Folders</option>
@@ -102,19 +112,18 @@ export function SearchPage() {
           <Input
             type="date"
             value={from}
-            onChange={(e) => setFrom(e.target.value)}
+            onChange={(e) => updateFilter(setFrom, e.target.value)}
             title="Updated from"
           />
           <Input
             type="date"
             value={to}
-            onChange={(e) => setTo(e.target.value)}
+            onChange={(e) => updateFilter(setTo, e.target.value)}
             title="Updated to"
           />
         </div>
       </div>
 
-      {/* Results */}
       <div className="space-y-3">
         {isFetching && <p className="text-sm text-muted-foreground">Searching...</p>}
         {!isFetching && data?.results.length === 0 && (
@@ -147,6 +156,27 @@ export function SearchPage() {
             </div>
           </Link>
         ))}
+        {data && (
+          <div className="flex items-center justify-between border-t pt-4">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page === 1 || isFetching}
+              onClick={() => setPage((current) => Math.max(1, current - 1))}
+            >
+              Previous
+            </Button>
+            <span className="text-xs text-muted-foreground">Page {page}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!data.pagination.hasMore || isFetching}
+              onClick={() => setPage((current) => current + 1)}
+            >
+              Next
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );
