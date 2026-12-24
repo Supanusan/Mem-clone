@@ -1,6 +1,7 @@
 export interface ApiResponse<T> {
   success: boolean;
   data?: T;
+  meta?: { page?: number; limit?: number; total?: number };
   error?: {
     code: string;
     message: string;
@@ -25,11 +26,11 @@ async function tryRefresh(): Promise<boolean> {
   return refreshPromise;
 }
 
-export async function apiFetch<T>(
+async function apiFetchPayload<T>(
   path: string,
   init?: RequestInit,
   allowRefresh = true
-): Promise<T> {
+): Promise<ApiResponse<T>> {
   const isFormData = init?.body instanceof FormData;
   const res = await fetch(`/api/v1${path}`, {
     credentials: 'include',
@@ -43,7 +44,7 @@ export async function apiFetch<T>(
   if (res.status === 401 && allowRefresh && !path.startsWith('/auth/')) {
     const refreshed = await tryRefresh();
     if (refreshed) {
-      return apiFetch<T>(path, init, false);
+      return apiFetchPayload<T>(path, init, false);
     }
   }
 
@@ -52,5 +53,23 @@ export async function apiFetch<T>(
     throw new Error(payload.error?.message ?? `Request failed (${res.status})`);
   }
 
-  return payload.data;
+  return payload;
+}
+
+export async function apiFetch<T>(
+  path: string,
+  init?: RequestInit,
+  allowRefresh = true
+): Promise<T> {
+  const payload = await apiFetchPayload<T>(path, init, allowRefresh);
+  return payload.data as T;
+}
+
+export async function apiFetchWithMeta<T>(
+  path: string,
+  init?: RequestInit,
+  allowRefresh = true
+): Promise<{ data: T; meta?: ApiResponse<T>['meta'] }> {
+  const payload = await apiFetchPayload<T>(path, init, allowRefresh);
+  return { data: payload.data as T, meta: payload.meta };
 }
