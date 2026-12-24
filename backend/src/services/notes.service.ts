@@ -270,7 +270,8 @@ export async function updateNote(
     isArchived?: boolean;
     tags?: string[];
     saveVersion?: boolean;
-  }
+  },
+  options: { awaitEmbedding?: boolean } = {}
 ) {
   const existing = await prisma.note.findFirst({
     where: { id: noteId, userId },
@@ -352,7 +353,11 @@ export async function updateNote(
     await syncWikiLinks(userId, noteId, nextMarkdown);
   }
   if (contentChanged) {
-    void indexNoteEmbedding(userId, noteId);
+    if (options.awaitEmbedding) {
+      await indexNoteEmbedding(userId, noteId);
+    } else {
+      void indexNoteEmbedding(userId, noteId);
+    }
   }
   return serializeNote(updated);
 }
@@ -421,6 +426,7 @@ export async function restoreNote(userId: string, noteId: string) {
     return note;
   });
 
+  await indexNoteEmbedding(userId, noteId);
   return serializeNote(restored);
 }
 
@@ -449,7 +455,7 @@ export async function restoreNoteVersion(userId: string, noteId: string, version
     title: version.title,
     contentMarkdown: version.contentMarkdown,
     saveVersion: true,
-  });
+  }, { awaitEmbedding: true });
 }
 
 export async function listUserTags(userId: string) {
