@@ -134,7 +134,7 @@ describe('Notes CRUD, Versioning & Isolation Integration', () => {
       .set('Authorization', `Bearer ${user1Token}`)
       .send({
         title: 'Payload Optimization Note',
-        contentMarkdown: '# Private body\\nThis content belongs only in the detail response.',
+        contentMarkdown: '# Private body\nThis content belongs only in the detail response.',
         contentJson: { type: 'doc', content: [{ type: 'paragraph' }] },
         tags: ['performance'],
         isPinned: true,
