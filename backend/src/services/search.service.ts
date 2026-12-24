@@ -81,7 +81,7 @@ async function clearEmbeddingsIfSnapshotUnchanged(userId: string, noteId: string
   await prisma.$transaction(async (tx) => {
     const rows = await tx.$queryRaw<Array<{ title: string; content_markdown: string }>>`SELECT title, content_markdown FROM notes WHERE id = ${noteId} AND user_id = ${userId} AND deleted_at IS NULL FOR UPDATE`;
     if (!rows.length) return;
-    const currentHash = crypto.createHash('sha256').update((rows[0].title + '\n\n' + rows[0].content_markdown).trim()).digest('hex');
+    const currentHash = crypto.createHash('sha256').update((rows[0]!.title + '\n\n' + rows[0]!.content_markdown).trim()).digest('hex');
     if (currentHash === snapshotHash) await tx.noteEmbedding.deleteMany({ where: { noteId, userId } });
   });
 }
@@ -100,7 +100,7 @@ export async function indexNoteEmbedding(userId: string, noteId: string, provide
       return await prisma.$transaction(async (tx) => {
         const rows = await tx.$queryRaw<Array<{ title: string; content_markdown: string }>>`SELECT title, content_markdown FROM notes WHERE id = ${noteId} AND user_id = ${userId} AND deleted_at IS NULL FOR UPDATE`;
         if (!rows.length) return false;
-        const currentHash = crypto.createHash('sha256').update((rows[0].title + '\n\n' + rows[0].content_markdown).trim()).digest('hex');
+        const currentHash = crypto.createHash('sha256').update((rows[0]!.title + '\n\n' + rows[0]!.content_markdown).trim()).digest('hex');
         if (currentHash !== snapshotHash) return false;
         await tx.noteEmbedding.deleteMany({ where: { noteId, userId } });
         return true;
@@ -129,22 +129,22 @@ export async function indexNoteEmbedding(userId: string, noteId: string, provide
         return false;
       }
       const vector = validateEmbeddingVector(rawVector);
-      if (!vector || (vectors.length > 0 && vector.length !== vectors[0].length)) {
+      if (!vector || (vectors.length > 0 && vector.length !== vectors[0]!.length)) {
         await clearEmbeddingsIfSnapshotUnchanged(userId, noteId, snapshotHash);
         return false;
       }
       vectors.push(vector);
     }
-    const dimension = vectors[0].length;
+    const dimension = vectors[0]!.length;
     return await prisma.$transaction(async (tx) => {
       // Lock and re-check the note so a slow, stale indexing request cannot replace newer content.
       const rows = await tx.$queryRaw<Array<{ title: string; content_markdown: string }>>`SELECT title, content_markdown FROM notes WHERE id = ${noteId} AND user_id = ${userId} AND deleted_at IS NULL FOR UPDATE`;
       if (!rows.length) return false;
-      const currentHash = crypto.createHash('sha256').update((rows[0].title + '\n\n' + rows[0].content_markdown).trim()).digest('hex');
+      const currentHash = crypto.createHash('sha256').update((rows[0]!.title + '\n\n' + rows[0]!.content_markdown).trim()).digest('hex');
       if (currentHash !== snapshotHash) return false;
       await tx.noteEmbedding.deleteMany({ where: { noteId, userId } });
       for (let i = 0; i < chunks.length; i += 1) {
-        const vectorLiteral = '[' + vectors[i].join(',') + ']';
+        const vectorLiteral = '[' + vectors[i]!.join(',') + ']';
         await tx.$executeRaw`INSERT INTO note_embeddings (id, note_id, user_id, chunk_index, chunk_text, embedding, provider, model, dimension, content_hash, created_at) VALUES (${crypto.randomUUID()}, ${noteId}, ${userId}, ${i}, ${chunks[i]}, ${vectorLiteral}::vector, ${provider.name}, ${provider.embeddingModel}, ${dimension}, ${hashes[i]}, NOW())`;
       }
       return true;
@@ -196,7 +196,7 @@ export async function reindexUserNotes(
     processed,
     failed,
     remaining: hasMore,
-    nextCursor: hasMore && batch.length > 0 ? batch[batch.length - 1].id : null,
+    nextCursor: hasMore && batch.length > 0 ? batch[batch.length - 1]!.id : null,
     complete: !hasMore,
   };
 }
