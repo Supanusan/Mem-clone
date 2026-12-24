@@ -4,6 +4,34 @@ import { logger } from '../config/logger.js';
 import { prisma } from '../config/prisma.js';
 import { type AIProvider, aiProvider } from './ai/ai.provider.js';
 
+const MAX_CHUNK_CHARS = 6000;
+const CHUNK_OVERLAP_CHARS = 400;
+
+export function splitTextIntoChunks(input: string, maxChars = MAX_CHUNK_CHARS, overlapChars = CHUNK_OVERLAP_CHARS): string[] {
+  const text = input.trim();
+  if (!text) return [];
+  if (!Number.isInteger(maxChars) || maxChars < 100) throw new Error('maxChars must be an integer >= 100');
+  if (!Number.isInteger(overlapChars) || overlapChars < 0 || overlapChars >= maxChars) throw new Error('overlapChars must be between 0 and maxChars - 1');
+  const chunks: string[] = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(start + maxChars, text.length);
+    if (end < text.length) {
+      const minBoundary = start + Math.floor(maxChars * 0.6);
+      const paragraph = text.lastIndexOf('\n\n', end);
+      const whitespace = text.lastIndexOf(' ', end);
+      if (paragraph >= minBoundary) end = paragraph;
+      else if (whitespace >= minBoundary) end = whitespace;
+    }
+    const chunk = text.slice(start, end).trim();
+    if (chunk) chunks.push(chunk);
+    if (end >= text.length) break;
+    const next = Math.max(start + 1, end - overlapChars);
+    const boundary = text.indexOf(' ', next);
+    start = boundary !== -1 && boundary < end ? boundary + 1 : next;
+  }
+  return chunks;
+}
 const MAX_VECTOR_DIMS = 16000;
 const HNSW_INDEXED_DIMS = new Set([768, 1024, 1536]);
 
@@ -49,74 +77,50 @@ export interface SearchResultItem {
   matchType: 'fulltext' | 'semantic' | 'hybrid';
 }
 
-export async function indexNoteEmbedding(
-  userId: string,
-  noteId: string,
-  provider: AIProvider = aiProvider
-): Promise<boolean> {
+export async function indexNoteEmbedding(userId: string, noteId: string, provider: AIProvider = aiProvider): Promise<boolean> {
   if (!provider.isConfigured()) return false;
-
   try {
-    const note = await prisma.note.findFirst({
-      where: { id: noteId, userId, deletedAt: null },
-      select: { id: true, title: true, contentMarkdown: true },
-    });
+    const note = await prisma.note.findFirst({ where: { id: noteId, userId, deletedAt: null }, select: { id: true, title: true, contentMarkdown: true } });
     if (!note) return false;
-
-    const text = `${note.title}\n\n${note.contentMarkdown}`.trim();
-    if (!text) return false;
-
-    const contentHash = crypto.createHash('sha256').update(text).digest('hex');
-    const existing = await prisma.noteEmbedding.findFirst({
-      where: {
-        noteId,
-        userId,
-        provider: provider.name,
-        model: provider.embeddingModel,
-        contentHash,
-      },
-      select: { id: true },
-    });
-    if (existing) return true;
-
-    const rawVec = await provider.embed(text);
-    const vector = validateEmbeddingVector(rawVec);
-    if (!vector) {
-      logger.warn(
-        { noteId, provider: provider.name, model: provider.embeddingModel },
-        'Rejected invalid or empty embedding vector'
-      );
-      return false;
+    const text = (note.title + '\n\n' + note.contentMarkdown).trim();
+    const snapshotHash = crypto.createHash('sha256').update(text).digest('hex');
+    const chunks = splitTextIntoChunks(text);
+    if (chunks.length === 0) {
+      return await prisma.$transaction(async (tx) => {
+        const rows = await tx.$queryRaw<Array<{ title: string; content_markdown: string }>>`SELECT title, content_markdown FROM notes WHERE id = ${noteId} AND user_id = ${userId} AND deleted_at IS NULL FOR UPDATE`;
+        if (!rows.length) return false;
+        const currentHash = crypto.createHash('sha256').update((rows[0].title + '\n\n' + rows[0].content_markdown).trim()).digest('hex');
+        if (currentHash !== snapshotHash) return false;
+        await tx.noteEmbedding.deleteMany({ where: { noteId, userId } });
+        return true;
+      });
     }
-
-    const vectorLiteral = `[${vector.join(',')}]`;
-    const dim = vector.length;
-    await prisma.noteEmbedding.deleteMany({ where: { noteId, userId } });
-    await prisma.$executeRaw`
-      INSERT INTO note_embeddings (
-        id, note_id, user_id, chunk_index, chunk_text, embedding, provider, model, dimension, content_hash, created_at
-      )
-      VALUES (
-        ${crypto.randomUUID()},
-        ${noteId},
-        ${userId},
-        0,
-        ${text.slice(0, 4000)},
-        ${vectorLiteral}::vector,
-        ${provider.name},
-        ${provider.embeddingModel},
-        ${dim},
-        ${contentHash},
-        NOW()
-      )
-    `;
-    return true;
+    const vectors: number[][] = [];
+    for (const chunk of chunks) {
+      const vector = validateEmbeddingVector(await provider.embed(chunk));
+      if (!vector || (vectors.length > 0 && vector.length !== vectors[0].length)) return false;
+      vectors.push(vector);
+    }
+    const dimension = vectors[0].length;
+    const hashes = chunks.map((chunk) => crypto.createHash('sha256').update(chunk).digest('hex'));
+    return await prisma.$transaction(async (tx) => {
+      // Lock and re-check the note so a slow, stale indexing request cannot replace newer content.
+      const rows = await tx.$queryRaw<Array<{ title: string; content_markdown: string }>>`SELECT title, content_markdown FROM notes WHERE id = ${noteId} AND user_id = ${userId} AND deleted_at IS NULL FOR UPDATE`;
+      if (!rows.length) return false;
+      const currentHash = crypto.createHash('sha256').update((rows[0].title + '\n\n' + rows[0].content_markdown).trim()).digest('hex');
+      if (currentHash !== snapshotHash) return false;
+      await tx.noteEmbedding.deleteMany({ where: { noteId, userId } });
+      for (let i = 0; i < chunks.length; i += 1) {
+        const vectorLiteral = '[' + vectors[i].join(',') + ']';
+        await tx.$executeRaw`INSERT INTO note_embeddings (id, note_id, user_id, chunk_index, chunk_text, embedding, provider, model, dimension, content_hash, created_at) VALUES (${crypto.randomUUID()}, ${noteId}, ${userId}, ${i}, ${chunks[i]}, ${vectorLiteral}::vector, ${provider.name}, ${provider.embeddingModel}, ${dimension}, ${hashes[i]}, NOW())`;
+      }
+      return true;
+    }, { timeout: 30000 });
   } catch (err) {
     logger.warn({ err, noteId }, 'Failed to index note embedding');
     return false;
   }
 }
-
 export async function searchNotes(
   userId: string,
   filters: SearchFilters,
@@ -234,7 +238,7 @@ export async function searchNotes(
       const semRows = await prisma.$queryRaw<RawRow[]>`
         SELECT
           n.id, n.title, n.excerpt, n.updated_at, n.created_at, n.is_pinned, n.is_favorite, n.folder_id,
-          (1 - (${distanceExpr}))::float AS rank
+          MAX((1 - (${distanceExpr}))::float) AS rank
         FROM note_embeddings ne
         JOIN notes n ON n.id = ne.note_id
         WHERE ${baseWhere}
@@ -242,7 +246,8 @@ export async function searchNotes(
           AND ne.provider = ${provider.name}
           AND ne.model = ${provider.embeddingModel}
           AND ne.dimension = ${dim}
-        ORDER BY ${distanceExpr} ASC
+        GROUP BY n.id, n.title, n.excerpt, n.updated_at, n.created_at, n.is_pinned, n.is_favorite, n.folder_id
+        ORDER BY rank DESC, n.updated_at DESC, n.id ASC
         LIMIT ${limit}
       `;
 
@@ -272,7 +277,7 @@ export async function searchNotes(
   }
 
   const results = Array.from(merged.values())
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => b.score - a.score || b.updatedAt.getTime() - a.updatedAt.getTime() || a.id.localeCompare(b.id))
     .slice(0, limit);
 
   if (results.length > 0) {
