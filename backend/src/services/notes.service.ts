@@ -352,7 +352,7 @@ export async function updateNote(
   if (input.contentMarkdown !== undefined) {
     await syncWikiLinks(userId, noteId, nextMarkdown);
   }
-  if (contentChanged) {
+  if (contentChanged || options.awaitEmbedding) {
     if (options.awaitEmbedding) {
       await indexNoteEmbedding(userId, noteId);
     } else {
