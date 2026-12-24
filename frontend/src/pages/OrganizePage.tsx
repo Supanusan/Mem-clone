@@ -226,13 +226,13 @@ export function OrganizePage() {
             )}
           </div>
 
-          {!notes || notes.length === 0 ? (
+          {!notes || notes.notes.length === 0 ? (
             <div className="rounded-lg border border-dashed p-10 text-center text-sm text-muted-foreground">
               No notes match this filter.
             </div>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {notes.map((n) => (
+              {notes.notes.map((n) => (
                 <NoteCard key={n.id} note={n} />
               ))}
             </div>
