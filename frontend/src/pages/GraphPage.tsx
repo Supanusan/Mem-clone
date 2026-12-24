@@ -14,7 +14,11 @@ interface SimNode {
   vy: number;
 }
 
-const MAX_SIMULATION_TICKS = 360;
+const MAX_SIMULATION_TICKS = 240;
+const REPULSION_RADIUS = 180;
+const REPULSION_CELL_SIZE = REPULSION_RADIUS;
+const MAX_RENDERED_NODES = 500;
+const MAX_RENDERED_LINKS = 5000;
 const SETTLED_SPEED = 0.08;
 const SETTLED_FRAMES_REQUIRED = 12;
 
@@ -25,6 +29,7 @@ export function GraphPage() {
   const selectedIdRef = useRef<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const nodesRef = useRef<SimNode[]>([]);
+  const positionsRef = useRef(new Map<string, { x: number; y: number; vx: number; vy: number }>());
   const hoveredIdRef = useRef<string | null>(null);
   const drawRef = useRef<(() => void) | null>(null);
 
@@ -41,15 +46,29 @@ export function GraphPage() {
         if (!current) return expanded;
 
         const nodeMap = new Map(current.nodes.map((node) => [node.id, node]));
+        let nodeOverflow = false;
         for (const node of expanded.nodes) {
-          if (!nodeMap.has(node.id)) nodeMap.set(node.id, node);
+          if (nodeMap.has(node.id)) continue;
+          if (nodeMap.size >= MAX_RENDERED_NODES) {
+            nodeOverflow = true;
+            continue;
+          }
+          nodeMap.set(node.id, node);
         }
 
         const linkMap = new Map(
           current.links.map((link) => [`${link.source}:${link.target}`, link])
         );
+        let linkOverflow = false;
         for (const link of expanded.links) {
-          linkMap.set(`${link.source}:${link.target}`, link);
+          if (!nodeMap.has(link.source) || !nodeMap.has(link.target)) continue;
+          const key = `${link.source}:${link.target}`;
+          if (linkMap.has(key)) continue;
+          if (linkMap.size >= MAX_RENDERED_LINKS) {
+            linkOverflow = true;
+            continue;
+          }
+          linkMap.set(key, link);
         }
 
         const links = Array.from(linkMap.values());
@@ -68,8 +87,8 @@ export function GraphPage() {
           pagination: {
             nodeLimit: current.pagination.nodeLimit,
             linkLimit: current.pagination.linkLimit,
-            hasMoreNodes: current.pagination.hasMoreNodes || expanded.pagination.hasMoreNodes,
-            hasMoreLinks: current.pagination.hasMoreLinks || expanded.pagination.hasMoreLinks,
+            hasMoreNodes: current.pagination.hasMoreNodes || expanded.pagination.hasMoreNodes || nodeOverflow,
+            hasMoreLinks: current.pagination.hasMoreLinks || expanded.pagination.hasMoreLinks || linkOverflow,
           },
         };
       });
@@ -90,19 +109,52 @@ export function GraphPage() {
     canvas.height = Math.round(height * pixelRatio);
     ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
 
+    const anchorByNode = new Map<string, string>();
+    for (const link of graphData.links) {
+      if (positionsRef.current.has(link.source) && !positionsRef.current.has(link.target)) {
+        anchorByNode.set(link.target, link.source);
+      }
+      if (positionsRef.current.has(link.target) && !positionsRef.current.has(link.source)) {
+        anchorByNode.set(link.source, link.target);
+      }
+    }
+
     const nodes: SimNode[] = graphData.nodes.map((node, index) => {
-      const angle = (index / Math.max(1, graphData.nodes.length)) * Math.PI * 2;
-      const radius = Math.min(width, height) * 0.28;
+      const previous = positionsRef.current.get(node.id);
+      if (previous) {
+        return {
+          id: node.id,
+          title: node.title,
+          degree: node.degree,
+          x: previous.x,
+          y: previous.y,
+          vx: 0,
+          vy: 0,
+        };
+      }
+
+      const anchor = anchorByNode.get(node.id);
+      const anchorPosition = anchor ? positionsRef.current.get(anchor) : undefined;
+      const angle = index * 2.399963229728653;
+      const radius = anchorPosition ? 64 : Math.min(width, height) * 0.28;
       return {
         id: node.id,
         title: node.title,
         degree: node.degree,
-        x: width / 2 + Math.cos(angle) * radius,
-        y: height / 2 + Math.sin(angle) * radius,
+        x: (anchorPosition?.x ?? width / 2) + Math.cos(angle) * radius,
+        y: (anchorPosition?.y ?? height / 2) + Math.sin(angle) * radius,
         vx: 0,
         vy: 0,
       };
     });
+
+    const activeIds = new Set(nodes.map((node) => node.id));
+    for (const id of positionsRef.current.keys()) {
+      if (!activeIds.has(id)) positionsRef.current.delete(id);
+    }
+    for (const node of nodes) {
+      positionsRef.current.set(node.id, { x: node.x, y: node.y, vx: node.vx, vy: node.vy });
+    }
     nodesRef.current = nodes;
     const nodeMap = new Map(nodes.map((node) => [node.id, node]));
     let animationId: number | null = null;
@@ -148,21 +200,45 @@ export function GraphPage() {
       if (disposed) return;
       tickCount += 1;
 
-      // Repulsion between node pairs.
+      // Spatial hashing limits repulsion checks to nearby nodes instead of all pairs.
+      const spatialGrid = new Map<string, number[]>();
       for (let i = 0; i < nodes.length; i++) {
-        for (let j = i + 1; j < nodes.length; j++) {
-          const a = nodes[i]!;
-          const b = nodes[j]!;
-          const dx = b.x - a.x || 0.1;
-          const dy = b.y - a.y || 0.1;
-          const distSq = dx * dx + dy * dy + 100;
-          const force = 1800 / distSq;
-          const fx = (dx / Math.sqrt(distSq)) * force;
-          const fy = (dy / Math.sqrt(distSq)) * force;
-          a.vx -= fx;
-          a.vy -= fy;
-          b.vx += fx;
-          b.vy += fy;
+        const node = nodes[i]!;
+        const cellX = Math.floor(node.x / REPULSION_CELL_SIZE);
+        const cellY = Math.floor(node.y / REPULSION_CELL_SIZE);
+        const key = `${cellX},${cellY}`;
+        const bucket = spatialGrid.get(key);
+        if (bucket) bucket.push(i);
+        else spatialGrid.set(key, [i]);
+      }
+
+      const radiusSquared = REPULSION_RADIUS * REPULSION_RADIUS;
+      for (let i = 0; i < nodes.length; i++) {
+        const a = nodes[i]!;
+        const cellX = Math.floor(a.x / REPULSION_CELL_SIZE);
+        const cellY = Math.floor(a.y / REPULSION_CELL_SIZE);
+        for (let offsetX = -1; offsetX <= 1; offsetX++) {
+          for (let offsetY = -1; offsetY <= 1; offsetY++) {
+            const bucket = spatialGrid.get(`${cellX + offsetX},${cellY + offsetY}`);
+            if (!bucket) continue;
+            for (const j of bucket) {
+              if (j <= i) continue;
+              const b = nodes[j]!;
+              const dx = b.x - a.x;
+              const dy = b.y - a.y;
+              const rawDistanceSquared = dx * dx + dy * dy;
+              if (rawDistanceSquared > radiusSquared) continue;
+
+              const distSq = rawDistanceSquared + 100;
+              const force = 1800 / distSq;
+              const fx = (dx / Math.sqrt(distSq)) * force;
+              const fy = (dy / Math.sqrt(distSq)) * force;
+              a.vx -= fx;
+              a.vy -= fy;
+              b.vx += fx;
+              b.vy += fy;
+            }
+          }
         }
       }
 
@@ -193,6 +269,7 @@ export function GraphPage() {
         maxSpeed = Math.max(maxSpeed, Math.hypot(node.vx, node.vy));
         node.x = Math.max(40, Math.min(width - 40, node.x + node.vx));
         node.y = Math.max(40, Math.min(height - 40, node.y + node.vy));
+        positionsRef.current.set(node.id, { x: node.x, y: node.y, vx: node.vx, vy: node.vy });
       }
 
       draw();
@@ -259,6 +336,9 @@ export function GraphPage() {
               <div>{graph.nodes.length} loaded notes · {graph.links.length} loaded links</div>
               {(graph.pagination.hasMoreNodes || graph.pagination.hasMoreLinks) && (
                 <div className="mt-1">Additional graph data can be loaded by selecting nodes.</div>
+              )}
+              {(graph.nodes.length >= MAX_RENDERED_NODES || graph.links.length >= MAX_RENDERED_LINKS) && (
+                <div className="mt-1">Graph display capacity reached ({MAX_RENDERED_NODES} notes / {MAX_RENDERED_LINKS} links).</div>
               )}
             </>
           )}
