@@ -151,48 +151,74 @@ export async function getNoteConnections(userId: string, noteId: string) {
   return { outgoingLinks, backlinks, relatedNotes };
 }
 
-export async function getKnowledgeGraph(userId: string) {
-  const [notes, links] = await Promise.all([
-    prisma.note.findMany({
-      where: { userId, deletedAt: null, isArchived: false },
-      select: {
-        id: true,
-        title: true,
-        isPinned: true,
-        folderId: true,
-        tags: { include: { tag: { select: { name: true } } } },
-      },
-    }),
-    prisma.noteLink.findMany({
-      where: { userId },
-      select: { sourceNoteId: true, targetNoteId: true, anchorText: true },
-    }),
-  ]);
+export async function getKnowledgeGraph(
+  userId: string,
+  options: { nodeLimit?: number; linkLimit?: number } = {}
+) {
+  const nodeLimit = Math.min(300, Math.max(1, options.nodeLimit ?? 200));
+  const linkLimit = Math.min(5000, Math.max(1, options.linkLimit ?? 2000));
 
-  const activeIds = new Set(notes.map((n) => n.id));
-  const validLinks = links.filter(
-    (l) => activeIds.has(l.sourceNoteId) && activeIds.has(l.targetNoteId)
-  );
+  // Select a deterministic, bounded initial set: pinned notes first, then recently updated.
+  const candidateNotes = await prisma.note.findMany({
+    where: { userId, deletedAt: null, isArchived: false },
+    select: {
+      id: true,
+      title: true,
+      isPinned: true,
+      folderId: true,
+      tags: { include: { tag: { select: { name: true } } } },
+    },
+    orderBy: [{ isPinned: 'desc' }, { updatedAt: 'desc' }, { id: 'asc' }],
+    take: nodeLimit + 1,
+  });
+
+  const hasMoreNodes = candidateNotes.length > nodeLimit;
+  const notes = candidateNotes.slice(0, nodeLimit);
+  const activeIds = notes.map((note) => note.id);
+
+  // Only return links whose endpoints are in the selected node set. The extra row
+  // is a sentinel so clients can tell when the edge limit truncated the graph.
+  const candidateLinks = activeIds.length > 0
+    ? await prisma.noteLink.findMany({
+        where: {
+          userId,
+          sourceNoteId: { in: activeIds },
+          targetNoteId: { in: activeIds },
+        },
+        select: { sourceNoteId: true, targetNoteId: true, anchorText: true },
+        orderBy: [{ sourceNoteId: 'asc' }, { targetNoteId: 'asc' }],
+        take: linkLimit + 1,
+      })
+    : [];
+
+  const hasMoreLinks = candidateLinks.length > linkLimit;
+  const validLinks = candidateLinks.slice(0, linkLimit);
 
   const linkCountMap = new Map<string, number>();
-  for (const l of validLinks) {
-    linkCountMap.set(l.sourceNoteId, (linkCountMap.get(l.sourceNoteId) ?? 0) + 1);
-    linkCountMap.set(l.targetNoteId, (linkCountMap.get(l.targetNoteId) ?? 0) + 1);
+  for (const link of validLinks) {
+    linkCountMap.set(link.sourceNoteId, (linkCountMap.get(link.sourceNoteId) ?? 0) + 1);
+    linkCountMap.set(link.targetNoteId, (linkCountMap.get(link.targetNoteId) ?? 0) + 1);
   }
 
   return {
-    nodes: notes.map((n) => ({
-      id: n.id,
-      title: n.title,
-      isPinned: n.isPinned,
-      folderId: n.folderId,
-      tags: n.tags.map((t) => t.tag.name),
-      degree: linkCountMap.get(n.id) ?? 0,
+    nodes: notes.map((note) => ({
+      id: note.id,
+      title: note.title,
+      isPinned: note.isPinned,
+      folderId: note.folderId,
+      tags: note.tags.map((tag) => tag.tag.name),
+      degree: linkCountMap.get(note.id) ?? 0,
     })),
-    links: validLinks.map((l) => ({
-      source: l.sourceNoteId,
-      target: l.targetNoteId,
-      label: l.anchorText,
+    links: validLinks.map((link) => ({
+      source: link.sourceNoteId,
+      target: link.targetNoteId,
+      label: link.anchorText,
     })),
+    pagination: {
+      nodeLimit,
+      linkLimit,
+      hasMoreNodes,
+      hasMoreLinks,
+    },
   };
 }
