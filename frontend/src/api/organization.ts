@@ -97,3 +97,16 @@ export function fetchKnowledgeGraph(options: { nodeLimit?: number; linkLimit?: n
   const query = params.toString();
   return apiFetch<GraphData>(`/graph${query ? `?${query}` : ''}`);
 }
+
+export function fetchGraphNeighborhood(
+  noteId: string,
+  options: { nodeLimit?: number; linkLimit?: number } = {}
+) {
+  const params = new URLSearchParams();
+  if (options.nodeLimit !== undefined) params.set('nodeLimit', String(options.nodeLimit));
+  if (options.linkLimit !== undefined) params.set('linkLimit', String(options.linkLimit));
+  const query = params.toString();
+  return apiFetch<GraphData>(
+    `/graph/${encodeURIComponent(noteId)}/neighborhood${query ? `?${query}` : ''}`
+  );
+}
