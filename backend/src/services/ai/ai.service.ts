@@ -177,9 +177,17 @@ export async function askKnowledgeBase(userId: string, question: string) {
     };
   }
 
-  const fullNotes = await prisma.note.findMany({
+  const fetchedNotes = await prisma.note.findMany({
     where: { userId, id: { in: sources.map((s) => s.id) } },
     select: { id: true, title: true, contentMarkdown: true },
+  });
+
+  // Prisma does not preserve the order of an "id IN (...)" query.
+  // Rebuild the note list in retrieval order so context and citations keep relevance ranking.
+  const notesById = new Map(fetchedNotes.map((note) => [note.id, note]));
+  const fullNotes = sources.flatMap((source) => {
+    const note = notesById.get(source.id);
+    return note ? [note] : [];
   });
 
   const citations = fullNotes.map((n) => ({
