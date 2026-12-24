@@ -112,9 +112,21 @@ collectionsRouter.delete(
 
 export const graphRouter = Router();
 graphRouter.use(requireAuth);
+const graphQuerySchema = z.object({
+  nodeLimit: z.coerce.number().int().positive().max(300).optional(),
+  linkLimit: z.coerce.number().int().positive().max(5000).optional(),
+});
+
 graphRouter.get(
   '/',
+  validate({ query: graphQuerySchema }),
   asyncHandler(async (req, res) =>
-    sendSuccess(res, await graphService.getKnowledgeGraph(req.user!.id))
+    sendSuccess(
+      res,
+      await graphService.getKnowledgeGraph(req.user!.id, {
+        nodeLimit: req.query.nodeLimit as number | undefined,
+        linkLimit: req.query.linkLimit as number | undefined,
+      })
+    )
   )
 );
