@@ -7,6 +7,16 @@ export interface TagItem {
   _count?: { notes: number };
 }
 
+export interface NoteSummaryItem {
+  id: string;
+  title: string;
+  excerpt: string;
+  isPinned: boolean;
+  isFavorite: boolean;
+  updatedAt: string;
+  tags: TagItem[];
+}
+
 export interface NoteItem {
   id: string;
   folderId: string | null;
@@ -45,9 +55,9 @@ export interface ActivityLogItem {
 }
 
 export interface DashboardSummary {
-  pinnedNotes: NoteItem[];
-  recentNotes: NoteItem[];
-  recentlyUpdatedNotes: NoteItem[];
+  pinnedNotes: NoteSummaryItem[];
+  recentNotes: NoteSummaryItem[];
+  recentlyUpdatedNotes: NoteSummaryItem[];
   recentActivity: ActivityLogItem[];
   stats: {
     totalNotes: number;
@@ -75,7 +85,7 @@ export function fetchNotes(params?: {
   if (params?.collectionId) qs.set('collectionId', params.collectionId);
   if (params?.search) qs.set('search', params.search);
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
-  return apiFetch<NoteItem[]>(`/notes${suffix}`);
+  return apiFetch<NoteSummaryItem[]>(`/notes${suffix}`);
 }
 
 export function fetchNote(id: string) {
