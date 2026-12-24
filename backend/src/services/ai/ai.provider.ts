@@ -7,6 +7,7 @@ export interface ChatMessage {
 
 export interface AIProvider {
   readonly name: string;
+  readonly embeddingModel: string;
   isConfigured(): boolean;
   chat(messages: ChatMessage[]): Promise<string>;
   embed(text: string): Promise<number[] | null>;
@@ -14,6 +15,7 @@ export interface AIProvider {
 
 class NoopAIProvider implements AIProvider {
   public readonly name = 'none';
+  public readonly embeddingModel = 'none';
   isConfigured() {
     return false;
   }
@@ -29,7 +31,7 @@ class OpenAIProvider implements AIProvider {
   public readonly name = 'openai';
   private readonly apiKey = env.OPENAI_API_KEY;
   private readonly chatModel = env.AI_CHAT_MODEL || 'gpt-4o-mini';
-  private readonly embeddingModel = env.AI_EMBEDDING_MODEL || 'text-embedding-3-small';
+  public readonly embeddingModel = env.AI_EMBEDDING_MODEL || 'text-embedding-3-small';
 
   isConfigured() {
     return Boolean(this.apiKey);
@@ -70,7 +72,7 @@ class GeminiProvider implements AIProvider {
   public readonly name = 'gemini';
   private readonly apiKey = env.GEMINI_API_KEY;
   private readonly chatModel = env.AI_CHAT_MODEL || 'gemini-2.0-flash';
-  private readonly embeddingModel = env.AI_EMBEDDING_MODEL || 'text-embedding-004';
+  public readonly embeddingModel = env.AI_EMBEDDING_MODEL || 'text-embedding-004';
 
   isConfigured() {
     return Boolean(this.apiKey);
@@ -129,7 +131,7 @@ class OllamaProvider implements AIProvider {
   public readonly name = 'ollama';
   private readonly baseUrl = env.OLLAMA_BASE_URL.replace(/\/$/, '');
   private readonly chatModel = env.AI_CHAT_MODEL || 'llama3.2';
-  private readonly embeddingModel = env.AI_EMBEDDING_MODEL || 'nomic-embed-text';
+  public readonly embeddingModel = env.AI_EMBEDDING_MODEL || 'nomic-embed-text';
 
   isConfigured() {
     return Boolean(this.baseUrl);

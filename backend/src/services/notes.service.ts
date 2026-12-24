@@ -350,6 +350,8 @@ export async function updateNote(
 
   if (input.contentMarkdown !== undefined) {
     await syncWikiLinks(userId, noteId, nextMarkdown);
+  }
+  if (contentChanged) {
     void indexNoteEmbedding(userId, noteId);
   }
   return serializeNote(updated);

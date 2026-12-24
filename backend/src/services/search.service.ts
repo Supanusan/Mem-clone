@@ -2,7 +2,28 @@ import crypto from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { logger } from '../config/logger.js';
 import { prisma } from '../config/prisma.js';
-import { aiProvider } from './ai/ai.provider.js';
+import { type AIProvider, aiProvider } from './ai/ai.provider.js';
+
+const MAX_VECTOR_DIMS = 16000;
+const HNSW_INDEXED_DIMS = new Set([768, 1024, 1536]);
+
+export function validateEmbeddingVector(vec: unknown): number[] | null {
+  if (!Array.isArray(vec) || vec.length === 0 || vec.length > MAX_VECTOR_DIMS) {
+    return null;
+  }
+  let sumSq = 0;
+  for (let i = 0; i < vec.length; i++) {
+    const val = vec[i];
+    if (typeof val !== 'number' || !Number.isFinite(val)) {
+      return null;
+    }
+    sumSq += val * val;
+  }
+  if (sumSq === 0) {
+    return null;
+  }
+  return vec as number[];
+}
 
 export interface SearchFilters {
   q?: string;
@@ -28,41 +49,79 @@ export interface SearchResultItem {
   matchType: 'fulltext' | 'semantic' | 'hybrid';
 }
 
-export async function indexNoteEmbedding(userId: string, noteId: string): Promise<void> {
-  if (!aiProvider.isConfigured()) return;
+export async function indexNoteEmbedding(
+  userId: string,
+  noteId: string,
+  provider: AIProvider = aiProvider
+): Promise<boolean> {
+  if (!provider.isConfigured()) return false;
 
   try {
     const note = await prisma.note.findFirst({
       where: { id: noteId, userId, deletedAt: null },
       select: { id: true, title: true, contentMarkdown: true },
     });
-    if (!note) return;
+    if (!note) return false;
 
     const text = `${note.title}\n\n${note.contentMarkdown}`.trim();
-    if (!text) return;
+    if (!text) return false;
 
     const contentHash = crypto.createHash('sha256').update(text).digest('hex');
     const existing = await prisma.noteEmbedding.findFirst({
-      where: { noteId, userId, contentHash },
+      where: {
+        noteId,
+        userId,
+        provider: provider.name,
+        model: provider.embeddingModel,
+        contentHash,
+      },
       select: { id: true },
     });
-    if (existing) return;
+    if (existing) return true;
 
-    const vector = await aiProvider.embed(text);
-    if (!vector || vector.length !== 1536) return;
+    const rawVec = await provider.embed(text);
+    const vector = validateEmbeddingVector(rawVec);
+    if (!vector) {
+      logger.warn(
+        { noteId, provider: provider.name, model: provider.embeddingModel },
+        'Rejected invalid or empty embedding vector'
+      );
+      return false;
+    }
 
     const vectorLiteral = `[${vector.join(',')}]`;
+    const dim = vector.length;
     await prisma.noteEmbedding.deleteMany({ where: { noteId, userId } });
     await prisma.$executeRaw`
-      INSERT INTO note_embeddings (id, note_id, user_id, chunk_index, chunk_text, embedding, model, content_hash, created_at)
-      VALUES (${crypto.randomUUID()}, ${noteId}, ${userId}, 0, ${text.slice(0, 4000)}, ${vectorLiteral}::vector, ${aiProvider.name}, ${contentHash}, NOW())
+      INSERT INTO note_embeddings (
+        id, note_id, user_id, chunk_index, chunk_text, embedding, provider, model, dimension, content_hash, created_at
+      )
+      VALUES (
+        ${crypto.randomUUID()},
+        ${noteId},
+        ${userId},
+        0,
+        ${text.slice(0, 4000)},
+        ${vectorLiteral}::vector,
+        ${provider.name},
+        ${provider.embeddingModel},
+        ${dim},
+        ${contentHash},
+        NOW()
+      )
     `;
+    return true;
   } catch (err) {
     logger.warn({ err, noteId }, 'Failed to index note embedding');
+    return false;
   }
 }
 
-export async function searchNotes(userId: string, filters: SearchFilters) {
+export async function searchNotes(
+  userId: string,
+  filters: SearchFilters,
+  provider: AIProvider = aiProvider
+) {
   const limit = Math.min(50, Math.max(1, filters.limit ?? 25));
   const query = filters.q?.trim() ?? '';
   const mode = filters.mode ?? 'hybrid';
@@ -159,19 +218,31 @@ export async function searchNotes(userId: string, filters: SearchFilters) {
   }
 
   let semanticUsed = false;
-  if (query && mode !== 'fulltext' && aiProvider.isConfigured()) {
-    const vec = await aiProvider.embed(query);
-    if (vec && vec.length === 1536) {
+  if (query && mode !== 'fulltext' && provider.isConfigured()) {
+    const rawVec = await provider.embed(query);
+    const vec = validateEmbeddingVector(rawVec);
+    if (vec) {
       semanticUsed = true;
+      const dim = vec.length;
       const vectorLiteral = `[${vec.join(',')}]`;
+
+      // Use partial expression HNSW index cast when dimension matches an indexed size
+      const distanceExpr = HNSW_INDEXED_DIMS.has(dim)
+        ? Prisma.sql`(ne.embedding::vector(${Prisma.raw(String(dim))})) <=> ${vectorLiteral}::vector(${Prisma.raw(String(dim))})`
+        : Prisma.sql`ne.embedding <=> ${vectorLiteral}::vector`;
+
       const semRows = await prisma.$queryRaw<RawRow[]>`
         SELECT
           n.id, n.title, n.excerpt, n.updated_at, n.created_at, n.is_pinned, n.is_favorite, n.folder_id,
-          (1 - (ne.embedding <=> ${vectorLiteral}::vector))::float AS rank
+          (1 - (${distanceExpr}))::float AS rank
         FROM note_embeddings ne
         JOIN notes n ON n.id = ne.note_id
-        WHERE ${baseWhere} AND ne.embedding IS NOT NULL
-        ORDER BY ne.embedding <=> ${vectorLiteral}::vector ASC
+        WHERE ${baseWhere}
+          AND ne.embedding IS NOT NULL
+          AND ne.provider = ${provider.name}
+          AND ne.model = ${provider.embeddingModel}
+          AND ne.dimension = ${dim}
+        ORDER BY ${distanceExpr} ASC
         LIMIT ${limit}
       `;
 
@@ -222,7 +293,7 @@ export async function searchNotes(userId: string, filters: SearchFilters) {
 
   return {
     results,
-    semanticEnabled: aiProvider.isConfigured(),
+    semanticEnabled: provider.isConfigured(),
     semanticUsed,
   };
 }

@@ -202,20 +202,23 @@ model Attachment {
 }
 
 model NoteEmbedding {
-  id          String                       @id @default(uuid())
-  noteId      String                       @map("note_id")
-  userId      String                       @map("user_id")
-  chunkIndex  Int                          @default(0) @map("chunk_index")
-  chunkText   String                       @map("chunk_text")
-  embedding   Unsupported("vector(1536)")?
+  id          String                  @id @default(uuid())
+  noteId      String                  @map("note_id")
+  userId      String                  @map("user_id")
+  chunkIndex  Int                     @default(0) @map("chunk_index")
+  chunkText   String                  @map("chunk_text")
+  embedding   Unsupported("vector")?
+  provider    String                  @default("legacy")
   model       String
-  contentHash String                       @map("content_hash")
-  createdAt   DateTime                     @default(now()) @map("created_at")
+  dimension   Int                     @default(0)
+  contentHash String                  @map("content_hash")
+  createdAt   DateTime                @default(now()) @map("created_at")
 
   note Note @relation(fields: [noteId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, noteId])
+  @@index([userId, provider, model, dimension])
   @@map("note_embeddings")
 }
 
