@@ -201,6 +201,71 @@ describe('Organization, Graph & Search Integration', () => {
       .set('Authorization', `Bearer ${user1Token}`);
     expect(invalidPage.status).toBe(400);
   });
+  it('synchronizes wiki links using matching active titles deterministically and atomically', async () => {
+    const userId = createdUserIds[0]!;
+    const oldestActiveId = '00000000-0000-4000-8000-000000000301';
+    const newerActiveId = '00000000-0000-4000-8000-000000000302';
+    const archivedId = '00000000-0000-4000-8000-000000000303';
+    const oldest = new Date('2024-01-01T00:00:00.000Z');
+    const newer = new Date('2025-01-01T00:00:00.000Z');
+
+    await prisma.note.createMany({
+      data: [
+        { id: oldestActiveId, userId, title: '  Wiki Target  ', createdAt: oldest, updatedAt: oldest },
+        { id: newerActiveId, userId, title: 'Wiki Target', createdAt: newer, updatedAt: newer },
+        { id: archivedId, userId, title: 'Wiki Target', isArchived: true, createdAt: new Date('2023-01-01T00:00:00.000Z') },
+      ],
+    });
+
+    // Add enough unrelated notes to exercise the targeted lookup path without
+    // requiring synchronization to load the user's complete note collection.
+    await prisma.note.createMany({
+      data: Array.from({ length: 100 }, (_, index) => ({
+        userId,
+        title: `Unrelated wiki candidate ${index}`,
+      })),
+    });
+
+    const source = await request(app)
+      .post('/api/v1/notes')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .send({
+        title: 'Wiki Link Source',
+        contentMarkdown: 'References [[WIKI TARGET]].',
+      });
+    expect(source.status).toBe(201);
+
+    const initialLinks = await prisma.noteLink.findMany({
+      where: { userId, sourceNoteId: source.body.data.id },
+    });
+    expect(initialLinks).toHaveLength(1);
+    expect(initialLinks[0]?.targetNoteId).toBe(oldestActiveId);
+    expect(initialLinks[0]?.anchorText).toBe('WIKI TARGET');
+    const initialCreatedAt = initialLinks[0]!.createdAt;
+
+    // Re-syncing unchanged Markdown should not rewrite the existing edge.
+    const unchanged = await request(app)
+      .patch(`/api/v1/notes/${source.body.data.id}`)
+      .set('Authorization', `Bearer ${user1Token}`)
+      .send({ contentMarkdown: 'References [[WIKI TARGET]].' });
+    expect(unchanged.status).toBe(200);
+    const unchangedLinks = await prisma.noteLink.findMany({
+      where: { userId, sourceNoteId: source.body.data.id },
+    });
+    expect(unchangedLinks).toHaveLength(1);
+    expect(unchangedLinks[0]?.createdAt.getTime()).toBe(initialCreatedAt.getTime());
+
+    const cleared = await request(app)
+      .patch(`/api/v1/notes/${source.body.data.id}`)
+      .set('Authorization', `Bearer ${user1Token}`)
+      .send({ contentMarkdown: 'No wiki links remain.' });
+    expect(cleared.status).toBe(200);
+    const clearedLinks = await prisma.noteLink.findMany({
+      where: { userId, sourceNoteId: source.body.data.id },
+    });
+    expect(clearedLinks).toHaveLength(0);
+  });
+
   it('bounds graph nodes and links with deterministic pagination metadata', async () => {
     const userId = createdUserIds[0]!;
     const alphaId = '00000000-0000-4000-8000-000000000101';
