@@ -17,6 +17,7 @@ const graphData = {
     { id: 'note-b', title: 'Note B', isPinned: false, folderId: null, tags: [], degree: 1 },
   ],
   links: [{ source: 'note-a', target: 'note-b', label: null }],
+  pagination: { nodeLimit: 200, linkLimit: 2000, hasMoreNodes: false, hasMoreLinks: false },
 };
 
 function renderGraph() {
@@ -104,7 +105,7 @@ describe('GraphPage performance', () => {
     vi.stubGlobal('cancelAnimationFrame', (id: number) => pending.delete(id));
 
     renderGraph();
-    await screen.findByText('2 notes · 1 links');
+    await screen.findByText('2 loaded notes · 1 loaded links');
 
     let executedFrames = 0;
     while (pending.size > 0 && executedFrames <= 360) {
