@@ -282,7 +282,7 @@ export async function createNote(
     });
   });
 
-  await syncWikiLinks(userId, created.id, contentMarkdown);
+  await syncWikiLinks(userId, created.id);
   void indexNoteEmbedding(userId, created.id);
   return serializeNote(created);
 }
@@ -380,7 +380,7 @@ export async function updateNote(
   });
 
   if (input.contentMarkdown !== undefined) {
-    await syncWikiLinks(userId, noteId, nextMarkdown);
+    await syncWikiLinks(userId, noteId);
   }
   if (contentChanged || options.awaitEmbedding) {
     if (options.awaitEmbedding) {
