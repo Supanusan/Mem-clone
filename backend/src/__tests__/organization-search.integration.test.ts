@@ -272,6 +272,8 @@ describe('Organization, Graph & Search Integration', () => {
     const seedId = '00000000-0000-4000-8000-000000000201';
     const neighborOneId = '00000000-0000-4000-8000-000000000202';
     const neighborTwoId = '00000000-0000-4000-8000-000000000203';
+    const archivedNeighborId = '00000000-0000-4000-8000-000000000204';
+    const deletedNeighborId = '00000000-0000-4000-8000-000000000205';
     const stableUpdatedAt = new Date('2099-02-01T00:00:00.000Z');
 
     await prisma.note.createMany({
@@ -279,12 +281,16 @@ describe('Organization, Graph & Search Integration', () => {
         { id: seedId, userId, title: 'Neighborhood Seed', updatedAt: stableUpdatedAt },
         { id: neighborOneId, userId, title: 'Neighborhood One', updatedAt: stableUpdatedAt },
         { id: neighborTwoId, userId, title: 'Neighborhood Two', updatedAt: stableUpdatedAt },
+        { id: archivedNeighborId, userId, title: 'Archived Neighborhood', isArchived: true, updatedAt: stableUpdatedAt },
+        { id: deletedNeighborId, userId, title: 'Deleted Neighborhood', deletedAt: stableUpdatedAt, updatedAt: stableUpdatedAt },
       ],
     });
     await prisma.noteLink.createMany({
       data: [
         { userId, sourceNoteId: seedId, targetNoteId: neighborOneId, anchorText: 'One' },
         { userId, sourceNoteId: neighborTwoId, targetNoteId: seedId, anchorText: 'Seed' },
+        { userId, sourceNoteId: seedId, targetNoteId: archivedNeighborId, anchorText: 'Archived' },
+        { userId, sourceNoteId: deletedNeighborId, targetNoteId: seedId, anchorText: 'Deleted' },
       ],
     });
 
@@ -295,6 +301,8 @@ describe('Organization, Graph & Search Integration', () => {
     expect(expanded.body.data.nodes.map((node: { id: string }) => node.id))
       .toContain(seedId);
     expect(expanded.body.data.nodes).toHaveLength(2);
+    expect(expanded.body.data.nodes.map((node: { id: string }) => node.id))
+      .not.toEqual(expect.arrayContaining([archivedNeighborId, deletedNeighborId]));
     expect(expanded.body.data.links).toHaveLength(1);
     expect(expanded.body.data.pagination).toEqual({
       nodeLimit: 1,
