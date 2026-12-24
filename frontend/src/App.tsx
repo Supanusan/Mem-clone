@@ -1,18 +1,18 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { getMe } from '@/api/auth';
 import { AppShell } from '@/components/layout/AppShell';
-import { AskAIPage } from '@/pages/AskAIPage';
-import { DashboardPage } from '@/pages/DashboardPage';
-import { GraphPage } from '@/pages/GraphPage';
-import { LoginPage } from '@/pages/LoginPage';
-import { NoteDetailPage } from '@/pages/NoteDetailPage';
-import { NotesListPage } from '@/pages/NotesListPage';
-import { OrganizePage } from '@/pages/OrganizePage';
-import { RegisterPage } from '@/pages/RegisterPage';
-import { SearchPage } from '@/pages/SearchPage';
-import { SettingsPage } from '@/pages/SettingsPage';
+const AskAIPage = lazy(() => import('@/pages/AskAIPage').then((module) => ({ default: module.AskAIPage })));
+const DashboardPage = lazy(() => import('@/pages/DashboardPage').then((module) => ({ default: module.DashboardPage })));
+const GraphPage = lazy(() => import('@/pages/GraphPage').then((module) => ({ default: module.GraphPage })));
+const LoginPage = lazy(() => import('@/pages/LoginPage').then((module) => ({ default: module.LoginPage })));
+const NoteDetailPage = lazy(() => import('@/pages/NoteDetailPage').then((module) => ({ default: module.NoteDetailPage })));
+const NotesListPage = lazy(() => import('@/pages/NotesListPage').then((module) => ({ default: module.NotesListPage })));
+const OrganizePage = lazy(() => import('@/pages/OrganizePage').then((module) => ({ default: module.OrganizePage })));
+const RegisterPage = lazy(() => import('@/pages/RegisterPage').then((module) => ({ default: module.RegisterPage })));
+const SearchPage = lazy(() => import('@/pages/SearchPage').then((module) => ({ default: module.SearchPage })));
+const SettingsPage = lazy(() => import('@/pages/SettingsPage').then((module) => ({ default: module.SettingsPage })));
 import { useAuthStore } from '@/stores/auth.store';
 
 const queryClient = new QueryClient();
@@ -61,7 +61,14 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <AuthBootstrap>
-          <Routes>
+          <Suspense
+            fallback={
+              <div className="flex h-screen items-center justify-center text-sm text-muted-foreground">
+                Loading page...
+              </div>
+            }
+          >
+            <Routes>
             <Route
               path="/login"
               element={
@@ -150,7 +157,8 @@ export function App() {
                 </ProtectedRoute>
               }
             />
-          </Routes>
+            </Routes>
+          </Suspense>
         </AuthBootstrap>
       </BrowserRouter>
     </QueryClientProvider>
