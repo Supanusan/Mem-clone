@@ -106,12 +106,12 @@ export async function indexNoteEmbedding(userId: string, noteId: string, provide
     const hashes = chunks.map((chunk) => crypto.createHash('sha256').update(chunk).digest('hex'));
     const existing = await prisma.noteEmbedding.findMany({
       where: { noteId, userId, provider: provider.name, model: provider.embeddingModel },
-      select: { chunkIndex: true, contentHash: true },
+      select: { chunkIndex: true, contentHash: true, chunkText: true },
       orderBy: { chunkIndex: 'asc' },
     });
     if (
       existing.length === chunks.length &&
-      existing.every((row, index) => row.chunkIndex === index && row.contentHash === hashes[index])
+      existing.every((row, index) => row.chunkIndex === index && row.contentHash === hashes[index] && row.chunkText === chunks[index])
     ) {
       return true;
     }
