@@ -163,6 +163,10 @@ describe('GraphPage performance', () => {
     fireEvent.click(canvas, { clientX: 457, clientY: 280 });
     expect(await screen.findByText('Selected: Note A')).toBeInTheDocument();
 
+    const noteBInitialPosition = context.fillText.mock.calls.find(
+      (call) => call[0] === 'Note B'
+    )?.slice(1);
+
     fireEvent.click(screen.getByRole('button', { name: 'Expand connections' }));
     await waitFor(() => {
       expect(mockFetchGraphNeighborhood).toHaveBeenCalledWith('note-a', {
@@ -174,6 +178,11 @@ describe('GraphPage performance', () => {
     await waitFor(() => {
       expect(context.fillText).toHaveBeenCalledWith('Note C', expect.any(Number), expect.any(Number));
     });
+    const noteBPositions = context.fillText.mock.calls
+      .filter((call) => call[0] === 'Note B')
+      .map((call) => call.slice(1));
+    expect(noteBPositions.length).toBeGreaterThan(1);
+    expect(noteBPositions.at(-1)).toEqual(noteBInitialPosition);
     expect(screen.getByText('3 loaded notes · 2 loaded links')).toBeInTheDocument();
   });
 
