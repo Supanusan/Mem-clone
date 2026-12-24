@@ -187,7 +187,7 @@ export async function listNotes(userId: string, filter: ListNotesFilter) {
     prisma.note.findMany({
       where,
       select: noteSummarySelect,
-      orderBy: [{ isPinned: 'desc' }, { updatedAt: 'desc' }],
+      orderBy: [{ isPinned: 'desc' }, { updatedAt: 'desc' }, { id: 'asc' }],
       skip,
       take: limit,
     }),
