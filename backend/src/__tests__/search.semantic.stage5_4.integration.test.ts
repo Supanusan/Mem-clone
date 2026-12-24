@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../app.js';
 import { prisma } from '../config/prisma.js';
@@ -81,13 +82,11 @@ describe('Stage 5.4 semantic search and indexing regressions', () => {
   });
 
   async function requestRegister(prefix: string): Promise<string> {
-    const response = await import('supertest').then(({ default: request }) =>
-      request(app).post('/api/v1/auth/register').send({
-        name: prefix,
-        email: `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2)}@example.com`,
-        password: 'Password123!',
-      })
-    );
+    const response = await request(app).post('/api/v1/auth/register').send({
+      name: prefix,
+      email: `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2)}@example.com`,
+      password: 'Password123!',
+    });
     expect(response.status).toBe(201);
     const id = response.body.data.user.id as string;
     createdUserIds.push(id);
