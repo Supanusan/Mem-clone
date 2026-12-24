@@ -60,6 +60,7 @@ export interface SearchFilters {
   from?: string;
   to?: string;
   mode?: 'hybrid' | 'fulltext' | 'semantic';
+  page?: number;
   limit?: number;
 }
 
@@ -206,7 +207,12 @@ export async function searchNotes(
   filters: SearchFilters,
   provider: AIProvider = aiProvider
 ) {
-  const limit = Math.min(50, Math.max(1, filters.limit ?? 25));
+  const page = Math.min(20, Math.max(1, filters.page ?? 1));
+  const limit = Math.min(50, Math.max(1, filters.limit ?? 20));
+  const offset = (page - 1) * limit;
+  // Fetch enough candidates from each ranking source before merging, deduplicating and slicing.
+  // Page is capped by the route schema so this candidate window is bounded at 1,000.
+  const candidateLimit = offset + limit + 1;
   const query = filters.q?.trim() ?? '';
   const mode = filters.mode ?? 'hybrid';
 
@@ -256,8 +262,8 @@ export async function searchNotes(
       SELECT n.id, n.title, n.excerpt, n.updated_at, n.created_at, n.is_pinned, n.is_favorite, n.folder_id, 1.0::float AS rank
       FROM notes n
       WHERE ${baseWhere}
-      ORDER BY n.updated_at DESC
-      LIMIT ${limit}
+      ORDER BY n.updated_at DESC, n.id ASC
+      LIMIT ${candidateLimit}
     `;
   } else if (mode !== 'semantic') {
     const likePattern = `%${query}%`;
@@ -278,8 +284,8 @@ export async function searchNotes(
           OR n.title ILIKE ${likePattern}
           OR n.content_markdown ILIKE ${likePattern}
         )
-      ORDER BY rank DESC, n.updated_at DESC
-      LIMIT ${limit}
+      ORDER BY rank DESC, n.updated_at DESC, n.id ASC
+      LIMIT ${candidateLimit}
     `;
   }
 
@@ -328,7 +334,7 @@ export async function searchNotes(
           AND ne.dimension = ${dim}
         GROUP BY n.id, n.title, n.excerpt, n.updated_at, n.created_at, n.is_pinned, n.is_favorite, n.folder_id
         ORDER BY rank DESC, n.updated_at DESC, n.id ASC
-        LIMIT ${limit}
+        LIMIT ${candidateLimit}
       `;
 
       for (const row of semRows) {
@@ -356,9 +362,10 @@ export async function searchNotes(
     }
   }
 
-  const results = Array.from(merged.values())
-    .sort((a, b) => b.score - a.score || b.updatedAt.getTime() - a.updatedAt.getTime() || a.id.localeCompare(b.id))
-    .slice(0, limit);
+  const rankedResults = Array.from(merged.values())
+    .sort((a, b) => b.score - a.score || b.updatedAt.getTime() - a.updatedAt.getTime() || a.id.localeCompare(b.id));
+  const hasMore = rankedResults.length > offset + limit;
+  const results = rankedResults.slice(offset, offset + limit);
 
   if (results.length > 0) {
     const noteTags = await prisma.noteTag.findMany({
@@ -378,6 +385,7 @@ export async function searchNotes(
 
   return {
     results,
+    pagination: { page, limit, hasMore },
     semanticEnabled: provider.isConfigured(),
     semanticUsed,
   };
