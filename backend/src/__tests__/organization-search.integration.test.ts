@@ -202,25 +202,32 @@ describe('Organization, Graph & Search Integration', () => {
     expect(invalidPage.status).toBe(400);
   });
   it('bounds graph nodes and links with deterministic pagination metadata', async () => {
-    const alpha = await request(app)
-      .post('/api/v1/notes')
-      .set('Authorization', `Bearer ${user1Token}`)
-      .send({ title: 'Bounded Graph Alpha', contentMarkdown: 'Root graph node.' });
-    expect(alpha.status).toBe(201);
+    const userId = createdUserIds[0]!;
+    const alphaId = '00000000-0000-4000-8000-000000000101';
+    const betaId = '00000000-0000-4000-8000-000000000102';
+    const gammaId = '00000000-0000-4000-8000-000000000103';
+    const stableUpdatedAt = new Date('2099-01-01T00:00:00.000Z');
 
-    for (const title of ['Bounded Graph Beta', 'Bounded Graph Gamma']) {
-      const created = await request(app)
-        .post('/api/v1/notes')
-        .set('Authorization', `Bearer ${user1Token}`)
-        .send({ title, contentMarkdown: 'Connects to [[Bounded Graph Alpha]].' });
-      expect(created.status).toBe(201);
-    }
+    await prisma.note.createMany({
+      data: [
+        { id: alphaId, userId, title: 'Bounded Graph Alpha', updatedAt: stableUpdatedAt },
+        { id: betaId, userId, title: 'Bounded Graph Beta', updatedAt: stableUpdatedAt },
+        { id: gammaId, userId, title: 'Bounded Graph Gamma', updatedAt: stableUpdatedAt },
+      ],
+    });
+    await prisma.noteLink.createMany({
+      data: [
+        { userId, sourceNoteId: betaId, targetNoteId: alphaId, anchorText: 'Alpha' },
+        { userId, sourceNoteId: gammaId, targetNoteId: alphaId, anchorText: 'Alpha' },
+      ],
+    });
 
     const first = await request(app)
       .get('/api/v1/graph?nodeLimit=3&linkLimit=1')
       .set('Authorization', `Bearer ${user1Token}`);
     expect(first.status).toBe(200);
-    expect(first.body.data.nodes).toHaveLength(3);
+    expect(first.body.data.nodes.map((node: { id: string }) => node.id))
+      .toEqual([alphaId, betaId, gammaId]);
     expect(first.body.data.links).toHaveLength(1);
     expect(first.body.data.pagination).toEqual({
       nodeLimit: 3,
