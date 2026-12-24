@@ -178,6 +178,7 @@ export function GraphPage() {
         ctx.stroke();
       }
 
+      const showAllLabels = nodes.length <= 150;
       for (const node of nodes) {
         const radius = Math.min(14, 6 + node.degree * 2);
         ctx.beginPath();
@@ -189,9 +190,11 @@ export function GraphPage() {
             : '#1e293b';
         ctx.fill();
 
-        ctx.font = '12px Inter, sans-serif';
-        ctx.fillStyle = isDark ? '#cbd5e1' : '#334155';
-        ctx.fillText(node.title.slice(0, 24), node.x + radius + 5, node.y + 4);
+        if (showAllLabels || node.id === hoveredIdRef.current || node.id === selectedIdRef.current) {
+          ctx.font = '12px Inter, sans-serif';
+          ctx.fillStyle = isDark ? '#cbd5e1' : '#334155';
+          ctx.fillText(node.title.slice(0, 24), node.x + radius + 5, node.y + 4);
+        }
       }
     };
     drawRef.current = draw;
@@ -224,8 +227,8 @@ export function GraphPage() {
             for (const j of bucket) {
               if (j <= i) continue;
               const b = nodes[j]!;
-              const dx = b.x - a.x;
-              const dy = b.y - a.y;
+              const dx = b.x - a.x || 0.1;
+              const dy = b.y - a.y || 0.1;
               const rawDistanceSquared = dx * dx + dy * dy;
               if (rawDistanceSquared > radiusSquared) continue;
 
@@ -328,6 +331,7 @@ export function GraphPage() {
           <p className="text-sm text-muted-foreground">
             Link notes using <code className="rounded bg-muted px-1">[[Note Title]]</code> to build
             connections. Select a node to load its connected notes.
+            {graph && graph.nodes.length > 150 ? ' Hover a node to reveal its title.' : ''}
           </p>
         </div>
         <div className="text-right text-xs text-muted-foreground">
