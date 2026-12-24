@@ -164,5 +164,41 @@ describe('Organization, Graph & Search Integration', () => {
       .set('Authorization', `Bearer ${user1Token}`);
     expect(badSearch.status).toBe(400);
     expect(badSearch.body.error.code).toBe('VALIDATION_ERROR');
+
+    // Pagination returns disjoint, deterministically ordered full-text result pages.
+    for (const title of ['Pagination Alpha', 'Pagination Beta', 'Pagination Gamma', 'Pagination Delta', 'Pagination Epsilon']) {
+      const created = await request(app)
+        .post('/api/v1/notes')
+        .set('Authorization', `Bearer ${user1Token}`)
+        .send({ title, contentMarkdown: 'unique paginationneedle search fixture' });
+      expect(created.status).toBe(201);
+    }
+
+    const pageOne = await request(app)
+      .get('/api/v1/search?q=paginationneedle&mode=fulltext&page=1&limit=2')
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(pageOne.status).toBe(200);
+    expect(pageOne.body.data.results).toHaveLength(2);
+    expect(pageOne.body.data.pagination).toEqual({ page: 1, limit: 2, hasMore: true });
+
+    const pageTwo = await request(app)
+      .get('/api/v1/search?q=paginationneedle&mode=fulltext&page=2&limit=2')
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(pageTwo.status).toBe(200);
+    expect(pageTwo.body.data.results).toHaveLength(2);
+    expect(pageTwo.body.data.pagination).toEqual({ page: 2, limit: 2, hasMore: true });
+    expect(pageTwo.body.data.results.map((item: { id: string }) => item.id))
+      .not.toEqual(expect.arrayContaining(pageOne.body.data.results.map((item: { id: string }) => item.id)));
+
+    const pageThree = await request(app)
+      .get('/api/v1/search?q=paginationneedle&mode=fulltext&page=3&limit=2')
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(pageThree.body.data.results).toHaveLength(1);
+    expect(pageThree.body.data.pagination.hasMore).toBe(false);
+
+    const invalidPage = await request(app)
+      .get('/api/v1/search?page=21')
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(invalidPage.status).toBe(400);
   });
 });
