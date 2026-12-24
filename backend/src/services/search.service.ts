@@ -121,6 +121,52 @@ export async function indexNoteEmbedding(userId: string, noteId: string, provide
     return false;
   }
 }
+export interface ReindexBatchResult {
+  processed: number;
+  failed: number;
+  remaining: boolean;
+  nextCursor: string | null;
+  complete: boolean;
+}
+
+export async function reindexUserNotes(
+  userId: string,
+  options: { limit?: number; cursor?: string; noteId?: string } = {}
+): Promise<ReindexBatchResult> {
+  const limit = Math.min(25, Math.max(1, options.limit ?? 10));
+  if (!aiProvider.isConfigured()) {
+    return { processed: 0, failed: 0, remaining: false, nextCursor: null, complete: true };
+  }
+  if (options.noteId) {
+    const note = await prisma.note.findFirst({ where: { id: options.noteId, userId, deletedAt: null }, select: { id: true } });
+    if (!note) {
+      return { processed: 0, failed: 1, remaining: false, nextCursor: null, complete: true };
+    }
+    const success = await indexNoteEmbedding(userId, note.id);
+    return { processed: success ? 1 : 0, failed: success ? 0 : 1, remaining: false, nextCursor: null, complete: true };
+  }
+  const notes = await prisma.note.findMany({
+    where: { userId, deletedAt: null, ...(options.cursor ? { id: { gt: options.cursor } } : {}) },
+    select: { id: true },
+    orderBy: { id: 'asc' },
+    take: limit + 1,
+  });
+  const hasMore = notes.length > limit;
+  const batch = notes.slice(0, limit);
+  let processed = 0;
+  let failed = 0;
+  for (const note of batch) {
+    if (await indexNoteEmbedding(userId, note.id)) processed += 1;
+    else failed += 1;
+  }
+  return {
+    processed,
+    failed,
+    remaining: hasMore,
+    nextCursor: hasMore && batch.length > 0 ? batch[batch.length - 1].id : null,
+    complete: !hasMore,
+  };
+}
 export async function searchNotes(
   userId: string,
   filters: SearchFilters,
