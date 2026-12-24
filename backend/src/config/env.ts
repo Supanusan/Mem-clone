@@ -21,6 +21,7 @@ const envSchema = z.object({
   OLLAMA_BASE_URL: z.string().default('http://localhost:11434'),
   AI_CHAT_MODEL: z.string().optional().default(''),
   AI_EMBEDDING_MODEL: z.string().optional().default(''),
+  AI_TIMEOUT_MS: z.coerce.number().int().positive().default(15000),
 });
 
 const parsed = envSchema.safeParse(process.env);
