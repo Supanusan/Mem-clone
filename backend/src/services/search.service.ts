@@ -211,7 +211,7 @@ export async function searchNotes(
   const limit = Math.min(50, Math.max(1, filters.limit ?? 20));
   const offset = (page - 1) * limit;
   // Fetch enough candidates from each ranking source before merging, deduplicating and slicing.
-  // Page is capped by the route schema so this candidate window is bounded at 1,000.
+  // Page is capped by the route schema so this candidate window is bounded at 1,001.
   const candidateLimit = offset + limit + 1;
   const query = filters.q?.trim() ?? '';
   const mode = filters.mode ?? 'hybrid';
