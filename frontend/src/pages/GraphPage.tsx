@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { fetchKnowledgeGraph } from '@/api/organization';
+import { fetchGraphNeighborhood, fetchKnowledgeGraph } from '@/api/organization';
+import type { GraphData } from '@/api/organization';
 
 interface SimNode {
   id: string;
@@ -19,6 +20,9 @@ const SETTLED_FRAMES_REQUIRED = 12;
 
 export function GraphPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const nodesRef = useRef<SimNode[]>([]);
   const hoveredIdRef = useRef<string | null>(null);
@@ -27,6 +31,49 @@ export function GraphPage() {
   const { data: graph, isLoading } = useQuery({
     queryKey: ['knowledge-graph'],
     queryFn: () => fetchKnowledgeGraph(),
+  });
+
+  const expandMutation = useMutation({
+    mutationFn: (noteId: string) =>
+      fetchGraphNeighborhood(noteId, { nodeLimit: 50, linkLimit: 200 }),
+    onSuccess: (expanded) => {
+      queryClient.setQueryData<GraphData>(['knowledge-graph'], (current) => {
+        if (!current) return expanded;
+
+        const nodeMap = new Map(current.nodes.map((node) => [node.id, node]));
+        for (const node of expanded.nodes) {
+          if (!nodeMap.has(node.id)) nodeMap.set(node.id, node);
+        }
+
+        const linkMap = new Map(
+          current.links.map((link) => [`${link.source}:${link.target}`, link])
+        );
+        for (const link of expanded.links) {
+          linkMap.set(`${link.source}:${link.target}`, link);
+        }
+
+        const links = Array.from(linkMap.values());
+        const degreeMap = new Map<string, number>();
+        for (const link of links) {
+          degreeMap.set(link.source, (degreeMap.get(link.source) ?? 0) + 1);
+          degreeMap.set(link.target, (degreeMap.get(link.target) ?? 0) + 1);
+        }
+
+        return {
+          nodes: Array.from(nodeMap.values()).map((node) => ({
+            ...node,
+            degree: degreeMap.get(node.id) ?? 0,
+          })),
+          links,
+          pagination: {
+            nodeLimit: current.pagination.nodeLimit,
+            linkLimit: current.pagination.linkLimit,
+            hasMoreNodes: current.pagination.hasMoreNodes || expanded.pagination.hasMoreNodes,
+            hasMoreLinks: current.pagination.hasMoreLinks || expanded.pagination.hasMoreLinks,
+          },
+        };
+      });
+    },
   });
 
   useEffect(() => {
@@ -83,7 +130,7 @@ export function GraphPage() {
         const radius = Math.min(14, 6 + node.degree * 2);
         ctx.beginPath();
         ctx.arc(node.x, node.y, radius, 0, Math.PI * 2);
-        ctx.fillStyle = node.id === hoveredIdRef.current
+        ctx.fillStyle = node.id === hoveredIdRef.current || node.id === selectedIdRef.current
           ? '#6366f1'
           : isDark
             ? '#e2e8f0'
@@ -203,17 +250,19 @@ export function GraphPage() {
           <h1 className="text-2xl font-semibold tracking-tight">Knowledge Graph</h1>
           <p className="text-sm text-muted-foreground">
             Link notes using <code className="rounded bg-muted px-1">[[Note Title]]</code> to build
-            connections. Click any node to open it.
+            connections. Select a node to load its connected notes.
           </p>
         </div>
-        {graph && (
-          <div className="text-right text-xs text-muted-foreground">
-            <div>{graph.nodes.length} loaded notes · {graph.links.length} loaded links</div>
-            {(graph.pagination.hasMoreNodes || graph.pagination.hasMoreLinks) && (
-              <div className="mt-1">Showing a bounded initial graph</div>
-            )}
-          </div>
-        )}
+        <div className="text-right text-xs text-muted-foreground">
+          {graph && (
+            <>
+              <div>{graph.nodes.length} loaded notes · {graph.links.length} loaded links</div>
+              {(graph.pagination.hasMoreNodes || graph.pagination.hasMoreLinks) && (
+                <div className="mt-1">Additional graph data can be loaded by selecting nodes.</div>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       <div className="relative h-[560px] w-full overflow-hidden rounded-xl border bg-card">
@@ -234,11 +283,49 @@ export function GraphPage() {
             onMouseLeave={handleMouseLeave}
             onClick={(event) => {
               const hit = findNodeAt(event);
-              if (hit) navigate(`/notes/${hit.id}`);
+              const nextId = hit?.id ?? null;
+              selectedIdRef.current = nextId;
+              setSelectedNodeId(nextId);
+              drawRef.current?.();
             }}
           />
         )}
       </div>
+
+      {selectedNodeId && graph && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-3">
+          <div className="min-w-0">
+            <div className="text-sm font-medium">
+              Selected: {graph.nodes.find((node) => node.id === selectedNodeId)?.title ?? 'Note'}
+            </div>
+            <div className="text-xs text-muted-foreground">
+              Load direct incoming and outgoing connections, or open this note.
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="rounded-md border px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+              onClick={() => expandMutation.mutate(selectedNodeId)}
+              disabled={expandMutation.isPending}
+            >
+              {expandMutation.isPending ? 'Loading connections…' : 'Expand connections'}
+            </button>
+            <button
+              type="button"
+              className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground"
+              onClick={() => navigate(`/notes/${selectedNodeId}`)}
+            >
+              Open note
+            </button>
+          </div>
+          {expandMutation.isError && (
+            <p role="alert" className="w-full text-sm text-destructive">
+              Could not load connections. Please try again.
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
