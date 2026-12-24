@@ -58,6 +58,36 @@ const noteInclude = {
   },
 } satisfies Prisma.NoteInclude;
 
+// Lightweight shape for cards and dashboard previews. Full editor content is fetched
+// only by getNoteById when a note is opened.
+const noteSummarySelect = {
+  id: true,
+  title: true,
+  excerpt: true,
+  isPinned: true,
+  isFavorite: true,
+  updatedAt: true,
+  tags: {
+    select: {
+      tag: { select: { id: true, name: true, color: true } },
+    },
+  },
+} satisfies Prisma.NoteSelect;
+
+export type NoteSummary = Prisma.NoteGetPayload<{ select: typeof noteSummarySelect }>;
+
+function serializeNoteSummary(note: NoteSummary) {
+  return {
+    id: note.id,
+    title: note.title,
+    excerpt: note.excerpt,
+    isPinned: note.isPinned,
+    isFavorite: note.isFavorite,
+    updatedAt: note.updatedAt,
+    tags: note.tags.map((nt) => nt.tag),
+  };
+}
+
 export type NoteWithMeta = Prisma.NoteGetPayload<{ include: typeof noteInclude }>;
 
 function serializeNote(note: NoteWithMeta) {
@@ -156,7 +186,7 @@ export async function listNotes(userId: string, filter: ListNotesFilter) {
   const [items, total] = await Promise.all([
     prisma.note.findMany({
       where,
-      include: noteInclude,
+      select: noteSummarySelect,
       orderBy: [{ isPinned: 'desc' }, { updatedAt: 'desc' }],
       skip,
       take: limit,
@@ -165,7 +195,7 @@ export async function listNotes(userId: string, filter: ListNotesFilter) {
   ]);
 
   return {
-    notes: items.map(serializeNote),
+    notes: items.map(serializeNoteSummary),
     meta: { page, limit, total },
   };
 }
@@ -475,19 +505,19 @@ export async function getDashboardSummary(userId: string) {
     await Promise.all([
       prisma.note.findMany({
         where: { ...baseWhere, isPinned: true },
-        include: noteInclude,
+        select: noteSummarySelect,
         orderBy: { updatedAt: 'desc' },
         take: 6,
       }),
       prisma.note.findMany({
         where: baseWhere,
-        include: noteInclude,
+        select: noteSummarySelect,
         orderBy: { createdAt: 'desc' },
         take: 6,
       }),
       prisma.note.findMany({
         where: baseWhere,
-        include: noteInclude,
+        select: noteSummarySelect,
         orderBy: { updatedAt: 'desc' },
         take: 6,
       }),
@@ -502,9 +532,9 @@ export async function getDashboardSummary(userId: string) {
     ]);
 
   return {
-    pinnedNotes: pinnedNotes.map(serializeNote),
-    recentNotes: recentNotes.map(serializeNote),
-    recentlyUpdatedNotes: recentlyUpdatedNotes.map(serializeNote),
+    pinnedNotes: pinnedNotes.map(serializeNoteSummary),
+    recentNotes: recentNotes.map(serializeNoteSummary),
+    recentlyUpdatedNotes: recentlyUpdatedNotes.map(serializeNoteSummary),
     recentActivity,
     stats: {
       totalNotes,
