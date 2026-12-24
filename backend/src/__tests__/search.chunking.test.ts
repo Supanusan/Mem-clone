@@ -15,8 +15,8 @@ describe('Stage 5.3 note chunking', () => {
     expect(first.length).toBeGreaterThan(1);
     expect(first).toEqual(second);
     expect(first.every((chunk) => chunk.length <= 1000)).toBe(true);
-    expect(first[0].startsWith('token0')).toBe(true);
-    expect(first[first.length - 1].endsWith(`token${words.length - 1}`)).toBe(true);
+    expect(first[0]!.startsWith('token0')).toBe(true);
+    expect(first[first.length - 1]!.endsWith(`token${words.length - 1}`)).toBe(true);
 
     for (const word of words) {
       expect(first.some((chunk) => chunk.split(' ').includes(word))).toBe(true);
