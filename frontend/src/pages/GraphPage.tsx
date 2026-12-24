@@ -26,7 +26,7 @@ export function GraphPage() {
 
   const { data: graph, isLoading } = useQuery({
     queryKey: ['knowledge-graph'],
-    queryFn: fetchKnowledgeGraph,
+    queryFn: () => fetchKnowledgeGraph(),
   });
 
   useEffect(() => {
@@ -228,6 +228,7 @@ export function GraphPage() {
         ) : (
           <canvas
             ref={canvasRef}
+            role="presentation"
             className="h-full w-full cursor-pointer"
             onMouseMove={handleMouseMove}
             onMouseLeave={handleMouseLeave}
