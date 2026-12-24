@@ -201,4 +201,44 @@ describe('Organization, Graph & Search Integration', () => {
       .set('Authorization', `Bearer ${user1Token}`);
     expect(invalidPage.status).toBe(400);
   });
+  it('bounds graph nodes and links with deterministic pagination metadata', async () => {
+    const alpha = await request(app)
+      .post('/api/v1/notes')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .send({ title: 'Bounded Graph Alpha', contentMarkdown: 'Root graph node.' });
+    expect(alpha.status).toBe(201);
+
+    for (const title of ['Bounded Graph Beta', 'Bounded Graph Gamma']) {
+      const created = await request(app)
+        .post('/api/v1/notes')
+        .set('Authorization', `Bearer ${user1Token}`)
+        .send({ title, contentMarkdown: 'Connects to [[Bounded Graph Alpha]].' });
+      expect(created.status).toBe(201);
+    }
+
+    const first = await request(app)
+      .get('/api/v1/graph?nodeLimit=3&linkLimit=1')
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(first.status).toBe(200);
+    expect(first.body.data.nodes).toHaveLength(3);
+    expect(first.body.data.links).toHaveLength(1);
+    expect(first.body.data.pagination).toEqual({
+      nodeLimit: 3,
+      linkLimit: 1,
+      hasMoreNodes: true,
+      hasMoreLinks: true,
+    });
+
+    const second = await request(app)
+      .get('/api/v1/graph?nodeLimit=3&linkLimit=1')
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(second.body.data.nodes.map((node: { id: string }) => node.id))
+      .toEqual(first.body.data.nodes.map((node: { id: string }) => node.id));
+
+    const invalidLimit = await request(app)
+      .get('/api/v1/graph?nodeLimit=301')
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(invalidLimit.status).toBe(400);
+  });
+
 });
