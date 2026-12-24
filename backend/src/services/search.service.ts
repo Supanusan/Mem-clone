@@ -77,6 +77,14 @@ export interface SearchResultItem {
   matchType: 'fulltext' | 'semantic' | 'hybrid';
 }
 
+async function clearEmbeddingsIfSnapshotUnchanged(userId: string, noteId: string, snapshotHash: string): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw<Array<{ title: string; content_markdown: string }>>`SELECT title, content_markdown FROM notes WHERE id = ${noteId} AND user_id = ${userId} AND deleted_at IS NULL FOR UPDATE`;
+    if (!rows.length) return;
+    const currentHash = crypto.createHash('sha256').update((rows[0].title + '\n\n' + rows[0].content_markdown).trim()).digest('hex');
+    if (currentHash === snapshotHash) await tx.noteEmbedding.deleteMany({ where: { noteId, userId } });
+  });
+}
 export async function indexNoteEmbedding(userId: string, noteId: string, provider: AIProvider = aiProvider): Promise<boolean> {
   if (!provider.isConfigured()) return false;
   try {
@@ -98,7 +106,10 @@ export async function indexNoteEmbedding(userId: string, noteId: string, provide
     const vectors: number[][] = [];
     for (const chunk of chunks) {
       const vector = validateEmbeddingVector(await provider.embed(chunk));
-      if (!vector || (vectors.length > 0 && vector.length !== vectors[0].length)) return false;
+      if (!vector || (vectors.length > 0 && vector.length !== vectors[0].length)) {
+        await clearEmbeddingsIfSnapshotUnchanged(userId, noteId, snapshotHash);
+        return false;
+      }
       vectors.push(vector);
     }
     const dimension = vectors[0].length;
