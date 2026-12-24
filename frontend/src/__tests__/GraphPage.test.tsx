@@ -186,4 +186,68 @@ describe('GraphPage performance', () => {
     expect(screen.getByText('3 loaded notes · 2 loaded links')).toBeInTheDocument();
   });
 
+  it('renders labels on demand for large graphs instead of drawing every label', async () => {
+    const largeGraph = {
+      nodes: Array.from({ length: 151 }, (_, index) => ({
+        id: `large-note-${index}`,
+        title: `Large Note ${index}`,
+        isPinned: false,
+        folderId: null,
+        tags: [],
+        degree: 0,
+      })),
+      links: [],
+      pagination: { nodeLimit: 200, linkLimit: 2000, hasMoreNodes: true, hasMoreLinks: false },
+    };
+    mockFetchKnowledgeGraph.mockResolvedValue(largeGraph);
+
+    const context = {
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      arc: vi.fn(),
+      fill: vi.fn(),
+      fillText: vi.fn(),
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      context as unknown as CanvasRenderingContext2D
+    );
+    Object.defineProperty(HTMLCanvasElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => 600,
+    });
+    Object.defineProperty(HTMLCanvasElement.prototype, 'clientHeight', {
+      configurable: true,
+      get: () => 560,
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 600,
+      bottom: 560,
+      width: 600,
+      height: 560,
+      toJSON: () => ({}),
+    } as DOMRect);
+    vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1));
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    renderGraph();
+    const canvas = await screen.findByRole('presentation');
+    await screen.findByText('151 loaded notes · 0 loaded links');
+    expect(context.fillText).not.toHaveBeenCalled();
+
+    fireEvent.mouseMove(canvas, { clientX: 457, clientY: 280 });
+    expect(context.fillText).toHaveBeenCalledWith(
+      'Large Note 0',
+      expect.any(Number),
+      expect.any(Number)
+    );
+  });
+
 });
