@@ -8,7 +8,7 @@ import { searchNotes } from '@/api/search';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 50;
 
 export function SearchPage() {
   const [q, setQ] = useState('');
