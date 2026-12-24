@@ -19,6 +19,7 @@ const searchQuerySchema = z.object({
   from: z.string().optional(),
   to: z.string().optional(),
   mode: z.enum(['hybrid', 'fulltext', 'semantic']).optional(),
+  page: z.coerce.number().int().positive().max(20).optional(),
   limit: z.coerce.number().int().positive().max(50).optional(),
 });
 
