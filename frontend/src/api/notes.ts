@@ -1,4 +1,4 @@
-import { apiFetch } from './client';
+import { apiFetch, apiFetchWithMeta } from './client';
 
 export interface TagItem {
   id: string;
@@ -71,21 +71,38 @@ export function fetchDashboard() {
   return apiFetch<DashboardSummary>('/dashboard');
 }
 
-export function fetchNotes(params?: {
+export interface PaginatedNotesResponse {
+  notes: NoteSummaryItem[];
+  meta: { page: number; limit: number; total: number };
+}
+
+export async function fetchNotes(params?: {
   view?: 'all' | 'pinned' | 'favorites' | 'archived' | 'trash';
   tag?: string;
   folderId?: string;
   collectionId?: string;
   search?: string;
-}) {
+  page?: number;
+  limit?: number;
+}): Promise<PaginatedNotesResponse> {
   const qs = new URLSearchParams();
   if (params?.view) qs.set('view', params.view);
   if (params?.tag) qs.set('tag', params.tag);
   if (params?.folderId) qs.set('folderId', params.folderId);
   if (params?.collectionId) qs.set('collectionId', params.collectionId);
   if (params?.search) qs.set('search', params.search);
+  if (params?.page) qs.set('page', String(params.page));
+  if (params?.limit) qs.set('limit', String(params.limit));
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
-  return apiFetch<NoteSummaryItem[]>(`/notes${suffix}`);
+  const response = await apiFetchWithMeta<NoteSummaryItem[]>(`/notes${suffix}`);
+  return {
+    notes: response.data,
+    meta: {
+      page: response.meta?.page ?? params?.page ?? 1,
+      limit: response.meta?.limit ?? params?.limit ?? 30,
+      total: response.meta?.total ?? response.data.length,
+    },
+  };
 }
 
 export function fetchNote(id: string) {
