@@ -1,0 +1,176 @@
+import request from 'supertest';
+import { afterAll, describe, expect, it } from 'vitest';
+import { createApp } from '../app.js';
+import { prisma } from '../config/prisma.js';
+
+const createdUserIds: string[] = [];
+
+function uniqueEmail(prefix: string) {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2)}@example.com`;
+}
+
+describe('Auth & Authorization Integration', () => {
+  afterAll(async () => {
+    if (createdUserIds.length > 0) {
+      await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+    }
+    await prisma.$disconnect();
+  });
+
+  it('registers, rejects duplicate email, and validates input', async () => {
+    const app = createApp();
+    const email = uniqueEmail('auth_reg');
+
+    const bad = await request(app).post('/api/v1/auth/register').send({
+      name: 'A',
+      email: 'not-an-email',
+      password: '123',
+    });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.code).toBe('VALIDATION_ERROR');
+
+    const reg = await request(app).post('/api/v1/auth/register').send({
+      name: 'Alice',
+      email,
+      password: 'Password123!',
+    });
+    expect(reg.status).toBe(201);
+    expect(reg.body.data.user.email).toBe(email);
+    expect(reg.body.data.user.passwordHash).toBeUndefined();
+    expect(reg.body.data.accessToken).toBeTypeOf('string');
+    expect(reg.headers['set-cookie']).toBeDefined();
+    createdUserIds.push(reg.body.data.user.id);
+
+    const dup = await request(app).post('/api/v1/auth/register').send({
+      name: 'Alice 2',
+      email,
+      password: 'Password123!',
+    });
+    expect(dup.status).toBe(409);
+    expect(dup.body.error.code).toBe('CONFLICT');
+  });
+
+  it('enforces login credentials and protects /auth/me', async () => {
+    const app = createApp();
+    const email = uniqueEmail('auth_login');
+
+    const reg = await request(app).post('/api/v1/auth/register').send({
+      name: 'Bob',
+      email,
+      password: 'Password123!',
+    });
+    createdUserIds.push(reg.body.data.user.id);
+
+    const wrongPw = await request(app).post('/api/v1/auth/login').send({
+      email,
+      password: 'WrongPassword!',
+    });
+    expect(wrongPw.status).toBe(401);
+
+    const login = await request(app).post('/api/v1/auth/login').send({
+      email,
+      password: 'Password123!',
+    });
+    expect(login.status).toBe(200);
+    const token = login.body.data.accessToken as string;
+
+    const noAuth = await request(app).get('/api/v1/auth/me');
+    expect(noAuth.status).toBe(401);
+
+    const badToken = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', 'Bearer invalid.jwt.token');
+    expect(badToken.status).toBe(401);
+
+    const me = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${token}`);
+    expect(me.status).toBe(200);
+    expect(me.body.data.user.email).toBe(email);
+  });
+
+  it('rotates refresh tokens and revokes family on token reuse', async () => {
+    const app = createApp();
+    const email = uniqueEmail('auth_refresh');
+
+    const reg = await request(app).post('/api/v1/auth/register').send({
+      name: 'Carol',
+      email,
+      password: 'Password123!',
+    });
+    createdUserIds.push(reg.body.data.user.id);
+
+    const initialCookies = reg.headers['set-cookie'] as unknown as string[];
+    const origin = 'http://localhost:5173';
+
+    // First refresh succeeds and issues a rotated refresh cookie
+    const ref1 = await request(app)
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', initialCookies)
+      .set('Origin', origin);
+    expect(ref1.status).toBe(200);
+    expect(ref1.body.data.accessToken).toBeTypeOf('string');
+    const rotatedCookies = ref1.headers['set-cookie'] as unknown as string[];
+
+    // Reusing the OLD refresh token must fail AND revoke the rotated token too
+    const reuseOld = await request(app)
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', initialCookies)
+      .set('Origin', origin);
+    expect(reuseOld.status).toBe(401);
+
+    const useRotatedAfterReuse = await request(app)
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', rotatedCookies)
+      .set('Origin', origin);
+    expect(useRotatedAfterReuse.status).toBe(401);
+  });
+
+  it('changes password, invalidates old sessions, and supports logout', async () => {
+    const app = createApp();
+    const email = uniqueEmail('auth_pw');
+
+    const reg = await request(app).post('/api/v1/auth/register').send({
+      name: 'Dave',
+      email,
+      password: 'OldPassword123!',
+    });
+    createdUserIds.push(reg.body.data.user.id);
+    const token = reg.body.data.accessToken as string;
+    const cookies = reg.headers['set-cookie'] as unknown as string[];
+
+    const wrongCur = await request(app)
+      .patch('/api/v1/auth/password')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ currentPassword: 'Wrong', newPassword: 'NewPassword123!' });
+    expect(wrongCur.status).toBe(400);
+
+    const okPw = await request(app)
+      .patch('/api/v1/auth/password')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ currentPassword: 'OldPassword123!', newPassword: 'NewPassword123!' });
+    expect(okPw.status).toBe(200);
+
+    // Old refresh cookie was revoked on password change
+    const refAfterPw = await request(app)
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173');
+    expect(refAfterPw.status).toBe(401);
+
+    // Login with new password succeeds
+    const loginNew = await request(app).post('/api/v1/auth/login').send({
+      email,
+      password: 'NewPassword123!',
+    });
+    expect(loginNew.status).toBe(200);
+    const newCookies = loginNew.headers['set-cookie'] as unknown as string[];
+
+    const logoutRes = await request(app)
+      .post('/api/v1/auth/logout')
+      .set('Cookie', newCookies)
+      .set('Origin', 'http://localhost:5173');
+    expect(logoutRes.status).toBe(200);
+    expect(logoutRes.body.data.loggedOut).toBe(true);
+  });
+});

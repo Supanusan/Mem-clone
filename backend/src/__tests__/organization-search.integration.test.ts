@@ -1,0 +1,168 @@
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createApp } from '../app.js';
+import { prisma } from '../config/prisma.js';
+
+const app = createApp();
+let user1Token = '';
+let user2Token = '';
+const createdUserIds: string[] = [];
+
+async function registerUser(prefix: string) {
+  const email = `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2)}@example.com`;
+  const res = await request(app).post('/api/v1/auth/register').send({
+    name: prefix,
+    email,
+    password: 'Password123!',
+  });
+  expect(res.status).toBe(201);
+  createdUserIds.push(res.body.data.user.id);
+  return res.body.data.accessToken as string;
+}
+
+describe('Organization, Graph & Search Integration', () => {
+  beforeAll(async () => {
+    user1Token = await registerUser('org_u1');
+    user2Token = await registerUser('org_u2');
+  });
+
+  afterAll(async () => {
+    if (createdUserIds.length > 0) {
+      await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+    }
+    await prisma.$disconnect();
+  });
+
+  it('manages folders, collections, wiki-links, backlinks, and knowledge graph', async () => {
+    const parent = await request(app)
+      .post('/api/v1/folders')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .send({ name: 'Engineering' });
+    expect(parent.status).toBe(201);
+
+    const child = await request(app)
+      .post('/api/v1/folders')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .send({ name: 'Architecture', parentId: parent.body.data.id });
+    expect(child.status).toBe(201);
+
+    const col = await request(app)
+      .post('/api/v1/collections')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .send({ name: 'Core Specs' });
+    expect(col.status).toBe(201);
+
+    // Duplicate collection name rejected with 409
+    const dupCol = await request(app)
+      .post('/api/v1/collections')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .send({ name: 'Core Specs' });
+    expect(dupCol.status).toBe(409);
+
+    const target = await request(app)
+      .post('/api/v1/notes')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .send({
+        title: 'Distributed Consensus',
+        contentMarkdown: 'Raft and Paxos fundamentals.',
+        folderId: child.body.data.id,
+        tags: ['systems'],
+      });
+    expect(target.status).toBe(201);
+
+    const source = await request(app)
+      .post('/api/v1/notes')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .send({
+        title: 'Storage Engine Notes',
+        contentMarkdown: 'Relies on [[Distributed Consensus]] for replication.',
+        tags: ['systems'],
+      });
+    expect(source.status).toBe(201);
+
+    // Add target note to collection and verify collection filter
+    const addCol = await request(app)
+      .post(`/api/v1/collections/${col.body.data.id}/notes/${target.body.data.id}`)
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(addCol.status).toBe(200);
+
+    const byCol = await request(app)
+      .get(`/api/v1/notes?collectionId=${col.body.data.id}`)
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(byCol.body.data).toHaveLength(1);
+    expect(byCol.body.data[0].id).toBe(target.body.data.id);
+
+    // Verify backlinks on target note
+    const conn = await request(app)
+      .get(`/api/v1/notes/${target.body.data.id}/connections`)
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(conn.status).toBe(200);
+    expect(conn.body.data.backlinks).toHaveLength(1);
+    expect(conn.body.data.backlinks[0].id).toBe(source.body.data.id);
+
+    // Verify graph includes nodes and link
+    const graph = await request(app)
+      .get('/api/v1/graph')
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(graph.status).toBe(200);
+    expect(graph.body.data.links).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          source: source.body.data.id,
+          target: target.body.data.id,
+        }),
+      ])
+    );
+
+    // Cross-user folder delete rejected with 404
+    const crossDelFolder = await request(app)
+      .delete(`/api/v1/folders/${child.body.data.id}`)
+      .set('Authorization', `Bearer ${user2Token}`);
+    expect(crossDelFolder.status).toBe(404);
+  });
+
+  it('supports full-text search, tag/folder filters, validation, and user isolation', async () => {
+    const folder = await request(app)
+      .post('/api/v1/folders')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .send({ name: 'Search Folder' });
+
+    await request(app)
+      .post('/api/v1/notes')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .send({
+        title: 'Quantum Indexing',
+        contentMarkdown: 'Hybrid search combines tsvector ranking with pgvector similarity.',
+        folderId: folder.body.data.id,
+        tags: ['search'],
+      });
+
+    await request(app)
+      .post('/api/v1/notes')
+      .set('Authorization', `Bearer ${user2Token}`)
+      .send({
+        title: 'User2 Private Indexing',
+        contentMarkdown: 'tsvector secret for user 2 only.',
+        tags: ['search'],
+      });
+
+    const fts = await request(app)
+      .get('/api/v1/search?q=tsvector')
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(fts.status).toBe(200);
+    expect(fts.body.data.results).toHaveLength(1);
+    expect(fts.body.data.results[0].title).toBe('Quantum Indexing');
+
+    const byFolderAndTag = await request(app)
+      .get(`/api/v1/search?folderId=${folder.body.data.id}&tag=search`)
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(byFolderAndTag.status).toBe(200);
+    expect(byFolderAndTag.body.data.results).toHaveLength(1);
+
+    const badSearch = await request(app)
+      .get('/api/v1/search?folderId=not-a-uuid&limit=999')
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(badSearch.status).toBe(400);
+    expect(badSearch.body.error.code).toBe('VALIDATION_ERROR');
+  });
+});
