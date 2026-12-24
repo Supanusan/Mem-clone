@@ -31,6 +31,7 @@ export function GraphPage() {
 
   useEffect(() => {
     if (!graph || !canvasRef.current) return;
+    const graphData = graph;
     const canvas = canvasRef.current;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -42,8 +43,8 @@ export function GraphPage() {
     canvas.height = Math.round(height * pixelRatio);
     ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
 
-    const nodes: SimNode[] = graph.nodes.map((node, index) => {
-      const angle = (index / Math.max(1, graph.nodes.length)) * Math.PI * 2;
+    const nodes: SimNode[] = graphData.nodes.map((node, index) => {
+      const angle = (index / Math.max(1, graphData.nodes.length)) * Math.PI * 2;
       const radius = Math.min(width, height) * 0.28;
       return {
         id: node.id,
@@ -68,7 +69,7 @@ export function GraphPage() {
 
       ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.35)' : 'rgba(100, 116, 139, 0.35)';
       ctx.lineWidth = 1.2;
-      for (const link of graph.links) {
+      for (const link of graphData.links) {
         const source = nodeMap.get(link.source);
         const target = nodeMap.get(link.target);
         if (!source || !target) continue;
@@ -119,7 +120,7 @@ export function GraphPage() {
       }
 
       // Attraction along note links.
-      for (const link of graph.links) {
+      for (const link of graphData.links) {
         const source = nodeMap.get(link.source);
         const target = nodeMap.get(link.target);
         if (!source || !target) continue;
