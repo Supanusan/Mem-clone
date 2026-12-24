@@ -18,6 +18,7 @@ export interface SearchResponse {
   results: SearchResultItem[];
   semanticEnabled: boolean;
   semanticUsed: boolean;
+  pagination: { page: number; limit: number; hasMore: boolean };
 }
 
 export function searchNotes(params: {
@@ -27,6 +28,8 @@ export function searchNotes(params: {
   from?: string;
   to?: string;
   mode?: 'hybrid' | 'fulltext' | 'semantic';
+  page?: number;
+  limit?: number;
 }) {
   const qs = new URLSearchParams();
   if (params.q) qs.set('q', params.q);
@@ -35,6 +38,8 @@ export function searchNotes(params: {
   if (params.from) qs.set('from', params.from);
   if (params.to) qs.set('to', params.to);
   if (params.mode) qs.set('mode', params.mode);
+  if (params.page) qs.set('page', String(params.page));
+  if (params.limit) qs.set('limit', String(params.limit));
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   return apiFetch<SearchResponse>(`/search${suffix}`);
 }
