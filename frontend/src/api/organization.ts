@@ -36,6 +36,12 @@ export interface GraphData {
     target: string;
     label: string | null;
   }>;
+  pagination: {
+    nodeLimit: number;
+    linkLimit: number;
+    hasMoreNodes: boolean;
+    hasMoreLinks: boolean;
+  };
 }
 
 export function fetchFolders() {
@@ -84,6 +90,10 @@ export function fetchNoteConnections(noteId: string) {
   return apiFetch<NoteConnections>(`/notes/${noteId}/connections`);
 }
 
-export function fetchKnowledgeGraph() {
-  return apiFetch<GraphData>('/graph');
+export function fetchKnowledgeGraph(options: { nodeLimit?: number; linkLimit?: number } = {}) {
+  const params = new URLSearchParams();
+  if (options.nodeLimit !== undefined) params.set('nodeLimit', String(options.nodeLimit));
+  if (options.linkLimit !== undefined) params.set('linkLimit', String(options.linkLimit));
+  const query = params.toString();
+  return apiFetch<GraphData>(`/graph${query ? `?${query}` : ''}`);
 }
