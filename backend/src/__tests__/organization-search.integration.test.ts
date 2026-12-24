@@ -255,4 +255,58 @@ describe('Organization, Graph & Search Integration', () => {
       .not.toEqual(expect.arrayContaining([alphaId, betaId, gammaId]));
   });
 
+
+  it('loads a bounded note neighborhood and enforces note ownership', async () => {
+    const userId = createdUserIds[0]!;
+    const seedId = '00000000-0000-4000-8000-000000000201';
+    const neighborOneId = '00000000-0000-4000-8000-000000000202';
+    const neighborTwoId = '00000000-0000-4000-8000-000000000203';
+    const stableUpdatedAt = new Date('2099-02-01T00:00:00.000Z');
+
+    await prisma.note.createMany({
+      data: [
+        { id: seedId, userId, title: 'Neighborhood Seed', updatedAt: stableUpdatedAt },
+        { id: neighborOneId, userId, title: 'Neighborhood One', updatedAt: stableUpdatedAt },
+        { id: neighborTwoId, userId, title: 'Neighborhood Two', updatedAt: stableUpdatedAt },
+      ],
+    });
+    await prisma.noteLink.createMany({
+      data: [
+        { userId, sourceNoteId: seedId, targetNoteId: neighborOneId, anchorText: 'One' },
+        { userId, sourceNoteId: neighborTwoId, targetNoteId: seedId, anchorText: 'Seed' },
+      ],
+    });
+
+    const expanded = await request(app)
+      .get(`/api/v1/graph/${seedId}/neighborhood?nodeLimit=1&linkLimit=10`)
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(expanded.status).toBe(200);
+    expect(expanded.body.data.nodes.map((node: { id: string }) => node.id))
+      .toContain(seedId);
+    expect(expanded.body.data.nodes).toHaveLength(2);
+    expect(expanded.body.data.links).toHaveLength(1);
+    expect(expanded.body.data.pagination).toEqual({
+      nodeLimit: 1,
+      linkLimit: 10,
+      hasMoreNodes: true,
+      hasMoreLinks: false,
+    });
+
+    const linkLimited = await request(app)
+      .get(`/api/v1/graph/${seedId}/neighborhood?nodeLimit=10&linkLimit=1`)
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(linkLimited.status).toBe(200);
+    expect(linkLimited.body.data.pagination.hasMoreLinks).toBe(true);
+
+    const otherUser = await request(app)
+      .get(`/api/v1/graph/${seedId}/neighborhood`)
+      .set('Authorization', `Bearer ${user2Token}`);
+    expect(otherUser.status).toBe(404);
+
+    const invalidId = await request(app)
+      .get('/api/v1/graph/not-a-uuid/neighborhood')
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(invalidId.status).toBe(400);
+  });
+
 });
