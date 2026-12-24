@@ -222,3 +222,104 @@ export async function getKnowledgeGraph(
     },
   };
 }
+
+
+/**
+ * Load the direct neighborhood of an owned note. The seed note is always
+ * included; nodeLimit bounds additional neighbors and linkLimit bounds edges.
+ */
+export async function getGraphNeighborhood(
+  userId: string,
+  noteId: string,
+  options: { nodeLimit?: number; linkLimit?: number } = {}
+) {
+  const nodeLimit = Math.min(100, Math.max(1, options.nodeLimit ?? 50));
+  const linkLimit = Math.min(500, Math.max(1, options.linkLimit ?? 200));
+
+  const seed = await prisma.note.findFirst({
+    where: { id: noteId, userId, deletedAt: null, isArchived: false },
+    select: {
+      id: true,
+      title: true,
+      isPinned: true,
+      folderId: true,
+      tags: { include: { tag: { select: { name: true } } } },
+    },
+  });
+
+  if (!seed) throw ApiError.notFound('Note not found');
+
+  const candidateLinks = await prisma.noteLink.findMany({
+    where: {
+      userId,
+      OR: [{ sourceNoteId: noteId }, { targetNoteId: noteId }],
+      sourceNote: { deletedAt: null, isArchived: false },
+      targetNote: { deletedAt: null, isArchived: false },
+    },
+    select: { sourceNoteId: true, targetNoteId: true, anchorText: true },
+    orderBy: [{ sourceNoteId: 'asc' }, { targetNoteId: 'asc' }],
+    take: linkLimit + 1,
+  });
+
+  const hasMoreLinks = candidateLinks.length > linkLimit;
+  const validLinks = candidateLinks.slice(0, linkLimit);
+  const neighborIds = Array.from(new Set(
+    validLinks.flatMap((link) => [link.sourceNoteId, link.targetNoteId])
+      .filter((id) => id !== noteId)
+  ));
+
+  const candidateNeighbors = neighborIds.length > 0
+    ? await prisma.note.findMany({
+        where: {
+          id: { in: neighborIds },
+          userId,
+          deletedAt: null,
+          isArchived: false,
+        },
+        select: {
+          id: true,
+          title: true,
+          isPinned: true,
+          folderId: true,
+          tags: { include: { tag: { select: { name: true } } } },
+        },
+        orderBy: [{ isPinned: 'desc' }, { updatedAt: 'desc' }, { id: 'asc' }],
+        take: nodeLimit + 1,
+      })
+    : [];
+
+  const hasMoreNodes = candidateNeighbors.length > nodeLimit;
+  const neighbors = candidateNeighbors.slice(0, nodeLimit);
+  const allowedIds = new Set([noteId, ...neighbors.map((note) => note.id)]);
+  const returnedLinks = validLinks.filter(
+    (link) => allowedIds.has(link.sourceNoteId) && allowedIds.has(link.targetNoteId)
+  );
+
+  const degrees = new Map<string, number>();
+  for (const link of returnedLinks) {
+    degrees.set(link.sourceNoteId, (degrees.get(link.sourceNoteId) ?? 0) + 1);
+    degrees.set(link.targetNoteId, (degrees.get(link.targetNoteId) ?? 0) + 1);
+  }
+
+  return {
+    nodes: [seed, ...neighbors].map((note) => ({
+      id: note.id,
+      title: note.title,
+      isPinned: note.isPinned,
+      folderId: note.folderId,
+      tags: note.tags.map((tag) => tag.tag.name),
+      degree: degrees.get(note.id) ?? 0,
+    })),
+    links: returnedLinks.map((link) => ({
+      source: link.sourceNoteId,
+      target: link.targetNoteId,
+      label: link.anchorText,
+    })),
+    pagination: {
+      nodeLimit,
+      linkLimit,
+      hasMoreNodes,
+      hasMoreLinks,
+    },
+  };
+}
