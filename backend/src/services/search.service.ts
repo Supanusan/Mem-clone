@@ -164,10 +164,11 @@ export interface ReindexBatchResult {
 
 export async function reindexUserNotes(
   userId: string,
-  options: { limit?: number; cursor?: string; noteId?: string } = {}
+  options: { limit?: number; cursor?: string; noteId?: string } = {},
+  provider: AIProvider = aiProvider
 ): Promise<ReindexBatchResult> {
   const limit = Math.min(25, Math.max(1, options.limit ?? 10));
-  if (!aiProvider.isConfigured()) {
+  if (!provider.isConfigured()) {
     return { processed: 0, failed: 0, remaining: false, nextCursor: null, complete: true };
   }
   if (options.noteId) {
@@ -175,7 +176,7 @@ export async function reindexUserNotes(
     if (!note) {
       return { processed: 0, failed: 1, remaining: false, nextCursor: null, complete: true };
     }
-    const success = await indexNoteEmbedding(userId, note.id);
+    const success = await indexNoteEmbedding(userId, note.id, provider);
     return { processed: success ? 1 : 0, failed: success ? 0 : 1, remaining: false, nextCursor: null, complete: true };
   }
   const notes = await prisma.note.findMany({
