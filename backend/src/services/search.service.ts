@@ -190,7 +190,7 @@ export async function reindexUserNotes(
   let processed = 0;
   let failed = 0;
   for (const note of batch) {
-    if (await indexNoteEmbedding(userId, note.id)) processed += 1;
+    if (await indexNoteEmbedding(userId, note.id, provider)) processed += 1;
     else failed += 1;
   }
   return {
