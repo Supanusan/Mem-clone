@@ -246,6 +246,13 @@ describe('Organization, Graph & Search Integration', () => {
       .get('/api/v1/graph?nodeLimit=301')
       .set('Authorization', `Bearer ${user1Token}`);
     expect(invalidLimit.status).toBe(400);
+
+    const otherUserGraph = await request(app)
+      .get('/api/v1/graph?nodeLimit=300&linkLimit=5000')
+      .set('Authorization', `Bearer ${user2Token}`);
+    expect(otherUserGraph.status).toBe(200);
+    expect(otherUserGraph.body.data.nodes.map((node: { id: string }) => node.id))
+      .not.toEqual(expect.arrayContaining([alphaId, betaId, gammaId]));
   });
 
 });
