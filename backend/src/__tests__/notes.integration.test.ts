@@ -210,4 +210,44 @@ describe('Notes CRUD, Versioning & Isolation Integration', () => {
       .set('Authorization', `Bearer ${user2Token}`);
     expect(crossVersions.status).toBe(404);
   });
+
+  it('paginates filtered note lists with total metadata and stable ordering', async () => {
+    const tag = `pagination-${Date.now()}`;
+    const createdIds: string[] = [];
+
+    for (const title of ['Pagination A', 'Pagination B', 'Pagination C']) {
+      const created = await request(app)
+        .post('/api/v1/notes')
+        .set('Authorization', `Bearer ${user1Token}`)
+        .send({ title, tags: [tag] });
+      expect(created.status).toBe(201);
+      createdIds.push(created.body.data.id as string);
+    }
+
+    const pageOne = await request(app)
+      .get(`/api/v1/notes?tag=${tag}&page=1&limit=2`)
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(pageOne.status).toBe(200);
+    expect(pageOne.body.data).toHaveLength(2);
+    expect(pageOne.body.meta).toEqual({ page: 1, limit: 2, total: 3 });
+
+    const pageTwo = await request(app)
+      .get(`/api/v1/notes?tag=${tag}&page=2&limit=2`)
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(pageTwo.status).toBe(200);
+    expect(pageTwo.body.data).toHaveLength(1);
+    expect(pageTwo.body.meta).toEqual({ page: 2, limit: 2, total: 3 });
+
+    const allIds = [...pageOne.body.data, ...pageTwo.body.data].map(
+      (note: { id: string }) => note.id
+    );
+    expect(new Set(allIds).size).toBe(3);
+    expect(allIds.sort()).toEqual([...createdIds].sort());
+
+    const invalidPage = await request(app)
+      .get(`/api/v1/notes?tag=${tag}&page=0`)
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(invalidPage.status).toBe(400);
+  });
+
 });
