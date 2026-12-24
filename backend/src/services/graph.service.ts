@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/prisma.js';
 import { ApiError } from '../utils/ApiError.js';
 
@@ -15,59 +16,87 @@ export function extractWikiLinkTargets(markdown: string): string[] {
 
 export async function syncWikiLinks(
   userId: string,
-  sourceNoteId: string,
-  markdown: string
+  sourceNoteId: string
 ): Promise<void> {
-  const targetTitles = extractWikiLinkTargets(markdown);
+  await prisma.$transaction(async (tx) => {
+    // Serialize concurrent syncs for this source note and always use its latest
+    // committed Markdown, not a potentially stale request snapshot.
+    const sourceRows = await tx.$queryRaw<Array<{ content_markdown: string }>>(Prisma.sql`
+      SELECT content_markdown
+      FROM notes
+      WHERE id = ${sourceNoteId} AND user_id = ${userId} AND deleted_at IS NULL
+      FOR UPDATE
+    `);
+    const currentMarkdown = sourceRows[0]?.content_markdown;
+    if (currentMarkdown === undefined) return;
 
-  await prisma.noteLink.deleteMany({
-    where: { userId, sourceNoteId },
-  });
+    const targetTitles = extractWikiLinkTargets(currentMarkdown);
+    const normalizedTitles = Array.from(
+      new Set(targetTitles.map((title) => title.trim().toLowerCase()).filter(Boolean))
+    );
 
-  if (targetTitles.length === 0) return;
+    const titleMap = new Map<string, string>();
+    if (normalizedTitles.length > 0) {
+      // Match only referenced titles. Duplicate titles resolve consistently to
+      // the oldest active, non-archived note (then UUID as a stable tie-breaker).
+      const candidateNotes = await tx.$queryRaw<
+        Array<{ id: string; normalized_title: string }>
+      >(Prisma.sql`
+        SELECT id, lower(btrim(title)) AS normalized_title
+        FROM notes
+        WHERE user_id = ${userId}
+          AND deleted_at IS NULL
+          AND is_archived = false
+          AND id <> ${sourceNoteId}
+          AND lower(btrim(title)) IN (${Prisma.join(normalizedTitles)})
+        ORDER BY created_at ASC, id ASC
+      `);
 
-  const candidateNotes = await prisma.note.findMany({
-    where: {
-      userId,
-      deletedAt: null,
-      id: { not: sourceNoteId },
-    },
-    select: { id: true, title: true },
-  });
-
-  const titleMap = new Map<string, string>();
-  for (const n of candidateNotes) {
-    const key = n.title.trim().toLowerCase();
-    if (!titleMap.has(key)) {
-      titleMap.set(key, n.id);
+      for (const note of candidateNotes) {
+        if (!titleMap.has(note.normalized_title)) {
+          titleMap.set(note.normalized_title, note.id);
+        }
+      }
     }
-  }
 
-  const linksToCreate: Array<{
-    userId: string;
-    sourceNoteId: string;
-    targetNoteId: string;
-    anchorText: string;
-  }> = [];
+    const desiredLinks = targetTitles.flatMap((rawTitle) => {
+      const targetId = titleMap.get(rawTitle.toLowerCase());
+      return targetId
+        ? [{ targetNoteId: targetId, anchorText: rawTitle }]
+        : [];
+    });
 
-  for (const rawTitle of targetTitles) {
-    const targetId = titleMap.get(rawTitle.toLowerCase());
-    if (targetId) {
-      linksToCreate.push({
-        userId,
-        sourceNoteId,
-        targetNoteId: targetId,
-        anchorText: rawTitle,
+    const existingLinks = await tx.noteLink.findMany({
+      where: { userId, sourceNoteId },
+      select: { targetNoteId: true, anchorText: true },
+    });
+    const existingKey = existingLinks
+      .map((link) => `${link.targetNoteId}\\u0000${link.anchorText ?? ''}`)
+      .sort();
+    const desiredKey = desiredLinks
+      .map((link) => `${link.targetNoteId}\\u0000${link.anchorText}`)
+      .sort();
+
+    if (
+      existingKey.length === desiredKey.length &&
+      existingKey.every((key, index) => key === desiredKey[index])
+    ) {
+      return;
+    }
+
+    await tx.noteLink.deleteMany({ where: { userId, sourceNoteId } });
+    if (desiredLinks.length > 0) {
+      await tx.noteLink.createMany({
+        data: desiredLinks.map((link) => ({
+          userId,
+          sourceNoteId,
+          targetNoteId: link.targetNoteId,
+          anchorText: link.anchorText,
+        })),
+        skipDuplicates: true,
       });
     }
-  }
-
-  if (linksToCreate.length > 0) {
-    await prisma.noteLink.createMany({
-      data: linksToCreate,
-      skipDuplicates: true,
-    });
-  }
+  });
 }
 
 export async function getNoteConnections(userId: string, noteId: string) {
