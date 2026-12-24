@@ -86,7 +86,10 @@ async function clearEmbeddingsIfSnapshotUnchanged(userId: string, noteId: string
   });
 }
 export async function indexNoteEmbedding(userId: string, noteId: string, provider: AIProvider = aiProvider): Promise<boolean> {
-  if (!provider.isConfigured()) return false;
+  if (!provider.isConfigured()) {
+    await prisma.noteEmbedding.deleteMany({ where: { noteId, userId } });
+    return false;
+  }
   try {
     const note = await prisma.note.findFirst({ where: { id: noteId, userId, deletedAt: null }, select: { id: true, title: true, contentMarkdown: true } });
     if (!note) return false;
