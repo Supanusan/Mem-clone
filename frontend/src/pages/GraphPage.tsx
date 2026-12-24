@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { fetchKnowledgeGraph } from '@/api/organization';
@@ -13,11 +13,16 @@ interface SimNode {
   vy: number;
 }
 
+const MAX_SIMULATION_TICKS = 360;
+const SETTLED_SPEED = 0.08;
+const SETTLED_FRAMES_REQUIRED = 12;
+
 export function GraphPage() {
   const navigate = useNavigate();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const nodesRef = useRef<SimNode[]>([]);
+  const hoveredIdRef = useRef<string | null>(null);
+  const drawRef = useRef<(() => void) | null>(null);
 
   const { data: graph, isLoading } = useQuery({
     queryKey: ['knowledge-graph'],
@@ -30,16 +35,20 @@ export function GraphPage() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const width = (canvas.width = canvas.offsetWidth);
-    const height = (canvas.height = canvas.offsetHeight);
+    const pixelRatio = Math.max(1, window.devicePixelRatio || 1);
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    canvas.width = Math.round(width * pixelRatio);
+    canvas.height = Math.round(height * pixelRatio);
+    ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
 
-    const nodes: SimNode[] = graph.nodes.map((n, idx) => {
-      const angle = (idx / Math.max(1, graph.nodes.length)) * Math.PI * 2;
+    const nodes: SimNode[] = graph.nodes.map((node, index) => {
+      const angle = (index / Math.max(1, graph.nodes.length)) * Math.PI * 2;
       const radius = Math.min(width, height) * 0.28;
       return {
-        id: n.id,
-        title: n.title,
-        degree: n.degree,
+        id: node.id,
+        title: node.title,
+        degree: node.degree,
         x: width / 2 + Math.cos(angle) * radius,
         y: height / 2 + Math.sin(angle) * radius,
         vx: 0,
@@ -47,15 +56,51 @@ export function GraphPage() {
       };
     });
     nodesRef.current = nodes;
-    const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+    const nodeMap = new Map(nodes.map((node) => [node.id, node]));
+    let animationId: number | null = null;
+    let tickCount = 0;
+    let settledFrames = 0;
+    let disposed = false;
 
-    let animId = 0;
-    function tick() {
-      if (!ctx) return;
+    const draw = () => {
       const isDark = document.documentElement.classList.contains('dark');
       ctx.clearRect(0, 0, width, height);
 
-      // Repulsion
+      ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.35)' : 'rgba(100, 116, 139, 0.35)';
+      ctx.lineWidth = 1.2;
+      for (const link of graph.links) {
+        const source = nodeMap.get(link.source);
+        const target = nodeMap.get(link.target);
+        if (!source || !target) continue;
+        ctx.beginPath();
+        ctx.moveTo(source.x, source.y);
+        ctx.lineTo(target.x, target.y);
+        ctx.stroke();
+      }
+
+      for (const node of nodes) {
+        const radius = Math.min(14, 6 + node.degree * 2);
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = node.id === hoveredIdRef.current
+          ? '#6366f1'
+          : isDark
+            ? '#e2e8f0'
+            : '#1e293b';
+        ctx.fill();
+
+        ctx.font = '12px Inter, sans-serif';
+        ctx.fillStyle = isDark ? '#cbd5e1' : '#334155';
+        ctx.fillText(node.title.slice(0, 24), node.x + radius + 5, node.y + 4);
+      }
+    };
+    drawRef.current = draw;
+
+    function tick() {
+      if (disposed) return;
+      tickCount += 1;
+
+      // Repulsion between node pairs.
       for (let i = 0; i < nodes.length; i++) {
         for (let j = i + 1; j < nodes.length; j++) {
           const a = nodes[i]!;
@@ -73,76 +118,81 @@ export function GraphPage() {
         }
       }
 
-      // Attraction along links
-      for (const link of graph!.links) {
-        const s = nodeMap.get(link.source);
-        const t = nodeMap.get(link.target);
-        if (!s || !t) continue;
-        const dx = t.x - s.x;
-        const dy = t.y - s.y;
-        const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-        const force = (dist - 120) * 0.015;
-        const fx = (dx / dist) * force;
-        const fy = (dy / dist) * force;
-        s.vx += fx;
-        s.vy += fy;
-        t.vx -= fx;
-        t.vy -= fy;
+      // Attraction along note links.
+      for (const link of graph.links) {
+        const source = nodeMap.get(link.source);
+        const target = nodeMap.get(link.target);
+        if (!source || !target) continue;
+        const dx = target.x - source.x;
+        const dy = target.y - source.y;
+        const distance = Math.sqrt(dx * dx + dy * dy) || 1;
+        const force = (distance - 120) * 0.015;
+        const fx = (dx / distance) * force;
+        const fy = (dy / distance) * force;
+        source.vx += fx;
+        source.vy += fy;
+        target.vx -= fx;
+        target.vy -= fy;
       }
 
-      // Center gravity + damping
-      for (const n of nodes) {
-        n.vx += (width / 2 - n.x) * 0.004;
-        n.vy += (height / 2 - n.y) * 0.004;
-        n.vx *= 0.86;
-        n.vy *= 0.86;
-        n.x = Math.max(40, Math.min(width - 40, n.x + n.vx));
-        n.y = Math.max(40, Math.min(height - 40, n.y + n.vy));
+      // Center gravity, damping, and bounded positions.
+      let maxSpeed = 0;
+      for (const node of nodes) {
+        node.vx += (width / 2 - node.x) * 0.004;
+        node.vy += (height / 2 - node.y) * 0.004;
+        node.vx *= 0.86;
+        node.vy *= 0.86;
+        maxSpeed = Math.max(maxSpeed, Math.hypot(node.vx, node.vy));
+        node.x = Math.max(40, Math.min(width - 40, node.x + node.vx));
+        node.y = Math.max(40, Math.min(height - 40, node.y + node.vy));
       }
 
-      // Draw edges
-      ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.35)' : 'rgba(100, 116, 139, 0.35)';
-      ctx.lineWidth = 1.2;
-      for (const link of graph!.links) {
-        const s = nodeMap.get(link.source);
-        const t = nodeMap.get(link.target);
-        if (!s || !t) continue;
-        ctx.beginPath();
-        ctx.moveTo(s.x, s.y);
-        ctx.lineTo(t.x, t.y);
-        ctx.stroke();
+      draw();
+
+      if (maxSpeed < SETTLED_SPEED) settledFrames += 1;
+      else settledFrames = 0;
+
+      if (
+        tickCount >= MAX_SIMULATION_TICKS ||
+        settledFrames >= SETTLED_FRAMES_REQUIRED
+      ) {
+        animationId = null;
+        return;
       }
-
-      // Draw nodes
-      for (const n of nodes) {
-        const r = Math.min(14, 6 + n.degree * 2);
-        const isHovered = n.id === hoveredId;
-        ctx.beginPath();
-        ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
-        ctx.fillStyle = isHovered
-          ? '#6366f1'
-          : isDark
-            ? '#e2e8f0'
-            : '#1e293b';
-        ctx.fill();
-
-        ctx.font = '12px Inter, sans-serif';
-        ctx.fillStyle = isDark ? '#cbd5e1' : '#334155';
-        ctx.fillText(n.title.slice(0, 24), n.x + r + 5, n.y + 4);
-      }
-
-      animId = requestAnimationFrame(tick);
+      animationId = requestAnimationFrame(tick);
     }
 
-    animId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(animId);
-  }, [graph, hoveredId]);
+    draw();
+    if (nodes.length > 1) {
+      animationId = requestAnimationFrame(tick);
+    }
 
-  function findNodeAt(e: React.MouseEvent<HTMLCanvasElement>): SimNode | undefined {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    return nodesRef.current.find((n) => Math.hypot(n.x - x, n.y - y) < 16);
+    return () => {
+      disposed = true;
+      if (animationId !== null) cancelAnimationFrame(animationId);
+      if (drawRef.current === draw) drawRef.current = null;
+      nodesRef.current = [];
+    };
+  }, [graph]);
+
+  function findNodeAt(event: React.MouseEvent<HTMLCanvasElement>): SimNode | undefined {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    return nodesRef.current.find((node) => Math.hypot(node.x - x, node.y - y) < 16);
+  }
+
+  function handleMouseMove(event: React.MouseEvent<HTMLCanvasElement>) {
+    const nextHoveredId = findNodeAt(event)?.id ?? null;
+    if (nextHoveredId === hoveredIdRef.current) return;
+    hoveredIdRef.current = nextHoveredId;
+    drawRef.current?.();
+  }
+
+  function handleMouseLeave() {
+    if (hoveredIdRef.current === null) return;
+    hoveredIdRef.current = null;
+    drawRef.current?.();
   }
 
   return (
@@ -175,9 +225,10 @@ export function GraphPage() {
           <canvas
             ref={canvasRef}
             className="h-full w-full cursor-pointer"
-            onMouseMove={(e) => setHoveredId(findNodeAt(e)?.id ?? null)}
-            onClick={(e) => {
-              const hit = findNodeAt(e);
+            onMouseMove={handleMouseMove}
+            onMouseLeave={handleMouseLeave}
+            onClick={(event) => {
+              const hit = findNodeAt(event);
               if (hit) navigate(`/notes/${hit.id}`);
             }}
           />
