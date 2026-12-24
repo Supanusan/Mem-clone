@@ -103,9 +103,29 @@ export async function indexNoteEmbedding(userId: string, noteId: string, provide
         return true;
       });
     }
+    const hashes = chunks.map((chunk) => crypto.createHash('sha256').update(chunk).digest('hex'));
+    const existing = await prisma.noteEmbedding.findMany({
+      where: { noteId, userId, provider: provider.name, model: provider.embeddingModel },
+      select: { chunkIndex: true, contentHash: true },
+      orderBy: { chunkIndex: 'asc' },
+    });
+    if (
+      existing.length === chunks.length &&
+      existing.every((row, index) => row.chunkIndex === index && row.contentHash === hashes[index])
+    ) {
+      return true;
+    }
+
     const vectors: number[][] = [];
     for (const chunk of chunks) {
-      const vector = validateEmbeddingVector(await provider.embed(chunk));
+      let rawVector: number[] | null = null;
+      try {
+        rawVector = await provider.embed(chunk);
+      } catch {
+        await clearEmbeddingsIfSnapshotUnchanged(userId, noteId, snapshotHash);
+        return false;
+      }
+      const vector = validateEmbeddingVector(rawVector);
       if (!vector || (vectors.length > 0 && vector.length !== vectors[0].length)) {
         await clearEmbeddingsIfSnapshotUnchanged(userId, noteId, snapshotHash);
         return false;
@@ -113,7 +133,6 @@ export async function indexNoteEmbedding(userId: string, noteId: string, provide
       vectors.push(vector);
     }
     const dimension = vectors[0].length;
-    const hashes = chunks.map((chunk) => crypto.createHash('sha256').update(chunk).digest('hex'));
     return await prisma.$transaction(async (tx) => {
       // Lock and re-check the note so a slow, stale indexing request cannot replace newer content.
       const rows = await tx.$queryRaw<Array<{ title: string; content_markdown: string }>>`SELECT title, content_markdown FROM notes WHERE id = ${noteId} AND user_id = ${userId} AND deleted_at IS NULL FOR UPDATE`;
