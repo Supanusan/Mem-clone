@@ -130,3 +130,27 @@ graphRouter.get(
     )
   )
 );
+
+const graphNeighborhoodParams = z.object({ noteId: z.string().uuid() });
+const graphNeighborhoodQuery = z.object({
+  nodeLimit: z.coerce.number().int().positive().max(100).optional(),
+  linkLimit: z.coerce.number().int().positive().max(500).optional(),
+});
+
+graphRouter.get(
+  '/:noteId/neighborhood',
+  validate({ params: graphNeighborhoodParams, query: graphNeighborhoodQuery }),
+  asyncHandler(async (req, res) =>
+    sendSuccess(
+      res,
+      await graphService.getGraphNeighborhood(
+        req.user!.id,
+        String(req.params.noteId),
+        {
+          nodeLimit: req.query.nodeLimit as number | undefined,
+          linkLimit: req.query.linkLimit as number | undefined,
+        }
+      )
+    )
+  )
+);
