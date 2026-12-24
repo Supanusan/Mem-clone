@@ -207,8 +207,11 @@ export function GraphPage() {
           </p>
         </div>
         {graph && (
-          <div className="text-xs text-muted-foreground">
-            {graph.nodes.length} notes · {graph.links.length} links
+          <div className="text-right text-xs text-muted-foreground">
+            <div>{graph.nodes.length} loaded notes · {graph.links.length} loaded links</div>
+            {(graph.pagination.hasMoreNodes || graph.pagination.hasMoreLinks) && (
+              <div className="mt-1">Showing a bounded initial graph</div>
+            )}
           </div>
         )}
       </div>
