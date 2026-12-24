@@ -2,6 +2,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../app.js';
 import { prisma } from '../config/prisma.js';
+import { syncWikiLinks } from '../services/graph.service.js';
 
 const app = createApp();
 let user1Token = '';
@@ -264,6 +265,92 @@ describe('Organization, Graph & Search Integration', () => {
       where: { userId, sourceNoteId: source.body.data.id },
     });
     expect(clearedLinks).toHaveLength(0);
+  });
+
+  it('never creates wiki-links to another user\'s matching title', async () => {
+    const foreignTarget = await request(app)
+      .post('/api/v1/notes')
+      .set('Authorization', `Bearer ${user2Token}`)
+      .send({ title: 'Private Cross User Target', contentMarkdown: 'Private.' });
+    expect(foreignTarget.status).toBe(201);
+
+    const source = await request(app)
+      .post('/api/v1/notes')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .send({
+        title: 'Cross User Link Source',
+        contentMarkdown: 'Attempts [[Private Cross User Target]].',
+      });
+    expect(source.status).toBe(201);
+
+    const links = await prisma.noteLink.findMany({
+      where: { userId: createdUserIds[0], sourceNoteId: source.body.data.id },
+    });
+    expect(links).toHaveLength(0);
+  });
+
+  it('serializes concurrent wiki-link syncs against the latest persisted Markdown', async () => {
+    const userId = createdUserIds[0]!;
+    const targetA = await prisma.note.create({
+      data: { userId, title: 'Concurrent Target A' },
+      select: { id: true },
+    });
+    const targetB = await prisma.note.create({
+      data: { userId, title: 'Concurrent Target B' },
+      select: { id: true },
+    });
+    const source = await request(app)
+      .post('/api/v1/notes')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .send({ title: 'Concurrent Link Source', contentMarkdown: 'Initial content.' });
+    expect(source.status).toBe(201);
+
+    const [updateA, updateB] = await Promise.all([
+      request(app)
+        .patch(`/api/v1/notes/${source.body.data.id}`)
+        .set('Authorization', `Bearer ${user1Token}`)
+        .send({ contentMarkdown: 'Latest candidate A [[Concurrent Target A]].' }),
+      request(app)
+        .patch(`/api/v1/notes/${source.body.data.id}`)
+        .set('Authorization', `Bearer ${user1Token}`)
+        .send({ contentMarkdown: 'Latest candidate B [[Concurrent Target B]].' }),
+    ]);
+    expect(updateA.status).toBe(200);
+    expect(updateB.status).toBe(200);
+
+    const persisted = await prisma.note.findUniqueOrThrow({
+      where: { id: source.body.data.id },
+      select: { contentMarkdown: true },
+    });
+    const links = await prisma.noteLink.findMany({
+      where: { userId, sourceNoteId: source.body.data.id },
+    });
+    const expectedTargetId = persisted.contentMarkdown.includes('[[Concurrent Target A]]')
+      ? targetA.id
+      : targetB.id;
+    expect(links.map((link) => link.targetNoteId)).toEqual([expectedTargetId]);
+  });
+
+  it('does not recreate wiki-links for a deleted source note', async () => {
+    const source = await request(app)
+      .post('/api/v1/notes')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .send({ title: 'Deleted Wiki Source', contentMarkdown: 'No links.' });
+    expect(source.status).toBe(201);
+
+    await prisma.note.update({
+      where: { id: source.body.data.id },
+      data: {
+        contentMarkdown: 'Deleted source references [[Should Not Link]].',
+        deletedAt: new Date(),
+      },
+    });
+    await syncWikiLinks(createdUserIds[0]!, source.body.data.id);
+
+    const links = await prisma.noteLink.findMany({
+      where: { sourceNoteId: source.body.data.id },
+    });
+    expect(links).toHaveLength(0);
   });
 
   it('bounds graph nodes and links with deterministic pagination metadata', async () => {
