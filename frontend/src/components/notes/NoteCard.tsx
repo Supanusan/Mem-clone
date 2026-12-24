@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom';
 import { Pin, Star } from 'lucide-react';
-import type { NoteItem } from '@/api/notes';
+import type { NoteSummaryItem } from '@/api/notes';
 
-export function NoteCard({ note }: { note: NoteItem }) {
+export function NoteCard({ note }: { note: NoteSummaryItem }) {
   return (
     <Link
       to={`/notes/${note.id}`}
