@@ -128,6 +128,55 @@ describe('Notes CRUD, Versioning & Isolation Integration', () => {
     expect(afterDel.status).toBe(404);
   });
 
+  it('returns lightweight note summaries for lists and dashboard previews', async () => {
+    const created = await request(app)
+      .post('/api/v1/notes')
+      .set('Authorization', `Bearer ${user1Token}`)
+      .send({
+        title: 'Payload Optimization Note',
+        contentMarkdown: '# Private body\\nThis content belongs only in the detail response.',
+        contentJson: { type: 'doc', content: [{ type: 'paragraph' }] },
+        tags: ['performance'],
+        isPinned: true,
+      });
+    expect(created.status).toBe(201);
+    const noteId = created.body.data.id as string;
+
+    const list = await request(app)
+      .get('/api/v1/notes')
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(list.status).toBe(200);
+    const listNote = list.body.data.find((note: { id: string }) => note.id === noteId);
+    expect(listNote).toMatchObject({
+      id: noteId,
+      title: 'Payload Optimization Note',
+      isPinned: true,
+      tags: [expect.objectContaining({ name: 'performance' })],
+    });
+    expect(listNote).not.toHaveProperty('contentMarkdown');
+    expect(listNote).not.toHaveProperty('contentJson');
+    expect(listNote).not.toHaveProperty('versionCount');
+
+    const dashboard = await request(app)
+      .get('/api/v1/dashboard')
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(dashboard.status).toBe(200);
+    for (const section of ['pinnedNotes', 'recentNotes', 'recentlyUpdatedNotes']) {
+      const summary = dashboard.body.data[section].find((note: { id: string }) => note.id === noteId);
+      expect(summary).toBeDefined();
+      expect(summary).not.toHaveProperty('contentMarkdown');
+      expect(summary).not.toHaveProperty('contentJson');
+      expect(summary).not.toHaveProperty('versionCount');
+    }
+
+    const detail = await request(app)
+      .get(`/api/v1/notes/${noteId}`)
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.data.contentMarkdown).toContain('This content belongs only');
+    expect(detail.body.data.contentJson).toBeDefined();
+  });
+
   it('enforces strict user isolation and validates UUID params', async () => {
     const u1Note = await request(app)
       .post('/api/v1/notes')
