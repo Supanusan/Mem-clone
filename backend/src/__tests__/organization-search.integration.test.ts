@@ -206,6 +206,7 @@ describe('Organization, Graph & Search Integration', () => {
     const alphaId = '00000000-0000-4000-8000-000000000101';
     const betaId = '00000000-0000-4000-8000-000000000102';
     const gammaId = '00000000-0000-4000-8000-000000000103';
+    const deltaId = '00000000-0000-4000-8000-000000000104';
     const stableUpdatedAt = new Date('2099-01-01T00:00:00.000Z');
 
     await prisma.note.createMany({
@@ -213,6 +214,7 @@ describe('Organization, Graph & Search Integration', () => {
         { id: alphaId, userId, title: 'Bounded Graph Alpha', updatedAt: stableUpdatedAt },
         { id: betaId, userId, title: 'Bounded Graph Beta', updatedAt: stableUpdatedAt },
         { id: gammaId, userId, title: 'Bounded Graph Gamma', updatedAt: stableUpdatedAt },
+        { id: deltaId, userId, title: 'Bounded Graph Delta', updatedAt: stableUpdatedAt },
       ],
     });
     await prisma.noteLink.createMany({
@@ -228,6 +230,7 @@ describe('Organization, Graph & Search Integration', () => {
     expect(first.status).toBe(200);
     expect(first.body.data.nodes.map((node: { id: string }) => node.id))
       .toEqual([alphaId, betaId, gammaId]);
+    expect(first.body.data.pagination.hasMoreNodes).toBe(true);
     expect(first.body.data.links).toHaveLength(1);
     expect(first.body.data.pagination).toEqual({
       nodeLimit: 3,
@@ -253,6 +256,14 @@ describe('Organization, Graph & Search Integration', () => {
     expect(otherUserGraph.status).toBe(200);
     expect(otherUserGraph.body.data.nodes.map((node: { id: string }) => node.id))
       .not.toEqual(expect.arrayContaining([alphaId, betaId, gammaId]));
+
+    const unauthenticated = await request(app).get('/api/v1/graph');
+    expect(unauthenticated.status).toBe(401);
+
+    const invalidLinkLimit = await request(app)
+      .get('/api/v1/graph?linkLimit=5001')
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(invalidLinkLimit.status).toBe(400);
   });
 
 
@@ -307,6 +318,21 @@ describe('Organization, Graph & Search Integration', () => {
       .get('/api/v1/graph/not-a-uuid/neighborhood')
       .set('Authorization', `Bearer ${user1Token}`);
     expect(invalidId.status).toBe(400);
+
+    const invalidNeighborhoodLimit = await request(app)
+      .get(`/api/v1/graph/${seedId}/neighborhood?nodeLimit=0`)
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(invalidNeighborhoodLimit.status).toBe(400);
+
+    const unauthenticated = await request(app)
+      .get(`/api/v1/graph/${seedId}/neighborhood`);
+    expect(unauthenticated.status).toBe(401);
+
+    await prisma.note.update({ where: { id: seedId }, data: { isArchived: true } });
+    const archivedSeed = await request(app)
+      .get(`/api/v1/graph/${seedId}/neighborhood`)
+      .set('Authorization', `Bearer ${user1Token}`);
+    expect(archivedSeed.status).toBe(404);
   });
 
 });
