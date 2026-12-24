@@ -1,14 +1,16 @@
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GraphPage } from '@/pages/GraphPage';
 
 const mockFetchKnowledgeGraph = vi.fn();
+const mockFetchGraphNeighborhood = vi.fn();
 
 vi.mock('@/api/organization', () => ({
   fetchKnowledgeGraph: () => mockFetchKnowledgeGraph(),
+  fetchGraphNeighborhood: (...args: unknown[]) => mockFetchGraphNeighborhood(...args),
 }));
 
 const graphData = {
@@ -118,4 +120,61 @@ describe('GraphPage performance', () => {
     expect(executedFrames).toBeLessThanOrEqual(360);
     expect(pending.size).toBe(0);
   });
+
+  it('selects a node and merges its loaded neighborhood into the graph', async () => {
+    mockFetchKnowledgeGraph.mockResolvedValue(graphData);
+    mockFetchGraphNeighborhood.mockResolvedValue({
+      nodes: [
+        { id: 'note-a', title: 'Note A', isPinned: false, folderId: null, tags: [], degree: 1 },
+        { id: 'note-c', title: 'Note C', isPinned: false, folderId: null, tags: [], degree: 1 },
+      ],
+      links: [{ source: 'note-a', target: 'note-c', label: 'Note C' }],
+      pagination: {
+        nodeLimit: 50,
+        linkLimit: 200,
+        hasMoreNodes: false,
+        hasMoreLinks: false,
+      },
+    });
+
+    const context = {
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      arc: vi.fn(),
+      fill: vi.fn(),
+      fillText: vi.fn(),
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D);
+    Object.defineProperty(HTMLCanvasElement.prototype, 'clientWidth', { configurable: true, get: () => 600 });
+    Object.defineProperty(HTMLCanvasElement.prototype, 'clientHeight', { configurable: true, get: () => 560 });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 600, bottom: 560, width: 600, height: 560,
+      toJSON: () => ({}),
+    } as DOMRect);
+    vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1));
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    renderGraph();
+    const canvas = await screen.findByRole('presentation');
+    fireEvent.click(canvas, { clientX: 457, clientY: 280 });
+    expect(await screen.findByText('Selected: Note A')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand connections' }));
+    await waitFor(() => {
+      expect(mockFetchGraphNeighborhood).toHaveBeenCalledWith('note-a', {
+        nodeLimit: 50,
+        linkLimit: 200,
+      });
+    });
+
+    await waitFor(() => {
+      expect(context.fillText).toHaveBeenCalledWith('Note C', expect.any(Number), expect.any(Number));
+    });
+    expect(screen.getByText('3 loaded notes · 2 loaded links')).toBeInTheDocument();
+  });
+
 });
