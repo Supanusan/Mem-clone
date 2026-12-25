@@ -225,3 +225,126 @@ export async function changeUserPassword(
     }),
   ]);
 }
+
+
+export interface UserSession {
+  id: string;
+  userAgent: string | null;
+  createdAt: Date;
+  expiresAt: Date;
+  isCurrent: boolean;
+}
+
+export async function updateUserProfile(
+  userId: string,
+  input: { name?: string; email?: string; currentPassword?: string }
+): Promise<SafeUser> {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user) {
+    throw ApiError.notFound('User not found');
+  }
+
+  const data: { name?: string; email?: string } = {};
+
+  if (input.name !== undefined) {
+    data.name = input.name.trim();
+  }
+
+  if (input.email !== undefined) {
+    const normalizedEmail = input.email.toLowerCase().trim();
+
+    if (normalizedEmail !== user.email) {
+      if (!input.currentPassword) {
+        throw ApiError.badRequest('Current password is required to change your email');
+      }
+
+      const valid = await bcrypt.compare(input.currentPassword, user.passwordHash);
+      if (!valid) {
+        throw ApiError.badRequest('Current password is incorrect');
+      }
+
+      const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+      if (existing && existing.id !== userId) {
+        throw ApiError.conflict('An account with this email already exists');
+      }
+
+      data.email = normalizedEmail;
+    }
+  }
+
+  try {
+    const updated = await prisma.user.update({
+      where: { id: userId },
+      data,
+    });
+    return toSafeUser(updated);
+  } catch (error) {
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 'P2002'
+    ) {
+      throw ApiError.conflict('An account with this email already exists');
+    }
+    throw error;
+  }
+}
+
+export async function getUserSessions(
+  userId: string,
+  currentRefreshToken?: string
+): Promise<UserSession[]> {
+  const currentTokenHash = currentRefreshToken ? hashToken(currentRefreshToken) : null;
+  const sessions = await prisma.refreshToken.findMany({
+    where: {
+      userId,
+      revokedAt: null,
+      expiresAt: { gt: new Date() },
+    },
+    select: {
+      id: true,
+      tokenHash: true,
+      userAgent: true,
+      createdAt: true,
+      expiresAt: true,
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  return sessions.map((session) => ({
+    id: session.id,
+    userAgent: session.userAgent,
+    createdAt: session.createdAt,
+    expiresAt: session.expiresAt,
+    isCurrent: currentTokenHash !== null && session.tokenHash === currentTokenHash,
+  }));
+}
+
+export async function revokeUserSession(
+  userId: string,
+  sessionId: string,
+  currentRefreshToken?: string
+): Promise<boolean> {
+  const session = await prisma.refreshToken.findFirst({
+    where: { id: sessionId, userId, revokedAt: null },
+    select: { id: true, tokenHash: true },
+  });
+
+  if (!session) {
+    throw ApiError.notFound('Active session not found');
+  }
+
+  const result = await prisma.refreshToken.updateMany({
+    where: { id: sessionId, userId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+
+  if (result.count !== 1) {
+    throw ApiError.notFound('Active session not found');
+  }
+
+  return Boolean(
+    currentRefreshToken && session.tokenHash === hashToken(currentRefreshToken)
+  );
+}
