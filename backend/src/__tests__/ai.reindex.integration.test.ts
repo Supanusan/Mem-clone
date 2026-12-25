@@ -9,6 +9,17 @@ const app = createApp();
 let accessToken = '';
 const createdUserIds: string[] = [];
 
+function getAccessTokenFromCookies(rawCookies: string[] | string | undefined): string {
+  const cookies = Array.isArray(rawCookies) ? rawCookies : rawCookies ? [rawCookies] : [];
+  const accessCookie = cookies.find((cookie) => cookie.startsWith('memai_access_token='));
+  if (!accessCookie) {
+    throw new Error('Registration response did not include the access-token cookie');
+  }
+  const value = accessCookie.split(';', 1)[0].slice('memai_access_token='.length);
+  return decodeURIComponent(value);
+}
+
+
 describe('Stage 5.3 authenticated re-index endpoint', () => {
   beforeAll(async () => {
     const email = `reindex_${Date.now()}@example.com`;
@@ -18,7 +29,7 @@ describe('Stage 5.3 authenticated re-index endpoint', () => {
       password: 'Password123!',
     });
     expect(response.status).toBe(201);
-    accessToken = response.body.data.accessToken;
+    accessToken = getAccessTokenFromCookies(response.headers['set-cookie'] as string[] | undefined);
     createdUserIds.push(response.body.data.user.id);
   });
 
