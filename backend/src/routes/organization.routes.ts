@@ -74,6 +74,16 @@ collectionsRouter.post(
     sendSuccess(res, await orgService.createCollection(req.user!.id, req.body), 201)
   )
 );
+collectionsRouter.patch(
+  '/:id',
+  validate({ params: uuidParam, body: collectionBody.partial() }),
+  asyncHandler(async (req, res) =>
+    sendSuccess(
+      res,
+      await orgService.updateCollection(req.user!.id, String(req.params.id), req.body)
+    )
+  )
+);
 collectionsRouter.delete(
   '/:id',
   validate({ params: uuidParam }),
