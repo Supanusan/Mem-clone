@@ -8,7 +8,6 @@ import {
   FolderTree,
   Home,
   LogOut,
-  Moon,
   Network,
   PanelLeft,
   Plus,
@@ -16,7 +15,6 @@ import {
   Settings,
   Sparkles,
   Star,
-  Sun,
   Trash2,
 } from 'lucide-react';
 import { logout } from '@/api/auth';
@@ -40,7 +38,7 @@ const navItems = [
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { theme, sidebarOpen, toggleTheme, setSidebarOpen } = useUiStore();
+  const { theme, sidebarOpen, setSidebarOpen } = useUiStore();
   const { user, setUser } = useAuthStore();
   const location = useLocation();
   const navigate = useNavigate();
@@ -93,9 +91,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <BrainCircuit className="h-5 w-5 text-primary" />
             <span>Mem.ai</span>
           </Link>
-          <Button variant="ghost" size="icon" onClick={toggleTheme} aria-label="Toggle theme">
-            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </Button>
         </div>
 
         <div className="p-3">
