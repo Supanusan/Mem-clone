@@ -38,7 +38,6 @@ describe('Auth & Authorization Integration', () => {
     expect(reg.body.data.user.email).toBe(email);
     expect(reg.body.data.user.passwordHash).toBeUndefined();
     expect(reg.headers['set-cookie']).toBeDefined();
-    expect(reg.headers['set-cookie']).toBeDefined();
     createdUserIds.push(reg.body.data.user.id);
 
     const dup = await request(app).post('/api/v1/auth/register').send({
@@ -261,6 +260,28 @@ describe('Auth & Authorization Integration', () => {
       .set('Cookie', secondCookies)
       .set('Origin', origin);
     expect(revokedRefresh.status).toBe(401);
+
+    const sessionsAfterRevocation = await request(app)
+      .get('/api/v1/auth/sessions')
+      .set('Cookie', currentCookies);
+    expect(sessionsAfterRevocation.body.data.sessions).toHaveLength(1);
+    expect(sessionsAfterRevocation.body.data.sessions[0].id).toBe(currentSession.id);
+
+    const thirdLogin = await request(app)
+      .post('/api/v1/auth/login')
+      .set('User-Agent', 'Settings integration logout device')
+      .send({ email, password });
+    const thirdCookies = thirdLogin.headers['set-cookie'] as unknown as string[];
+    const logoutOtherSession = await request(app)
+      .post('/api/v1/auth/logout')
+      .set('Cookie', thirdCookies)
+      .set('Origin', origin);
+    expect(logoutOtherSession.status).toBe(200);
+
+    const sessionsAfterLogout = await request(app)
+      .get('/api/v1/auth/sessions')
+      .set('Cookie', currentCookies);
+    expect(sessionsAfterLogout.body.data.sessions).toHaveLength(1);
 
     const nameUpdate = await request(app)
       .patch('/api/v1/auth/profile')
