@@ -151,3 +151,36 @@ export async function removeNoteFromCollection(
   });
   return { removed: true };
 }
+
+
+export async function updateCollection(
+  userId: string,
+  collectionId: string,
+  input: { name?: string; description?: string | null; color?: string | null }
+) {
+  const existing = await prisma.collection.findFirst({
+    where: { id: collectionId, userId },
+  });
+  if (!existing) throw ApiError.notFound('Collection not found');
+
+  const name = input.name?.trim();
+  if (name && name !== existing.name) {
+    const duplicate = await prisma.collection.findUnique({
+      where: { userId_name: { userId, name } },
+      select: { id: true },
+    });
+    if (duplicate) throw ApiError.conflict('Collection with this name already exists');
+  }
+
+  return prisma.collection.update({
+    where: { id: collectionId },
+    data: {
+      ...(name !== undefined ? { name } : {}),
+      ...(input.description !== undefined
+        ? { description: input.description?.trim() || null }
+        : {}),
+      ...(input.color !== undefined ? { color: input.color } : {}),
+    },
+    include: { _count: { select: { notes: true } } },
+  });
+}
