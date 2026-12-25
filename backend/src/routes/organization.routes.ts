@@ -24,7 +24,7 @@ const folderBody = z.object({
 
 const collectionBody = z.object({
   name: z.string().trim().min(1).max(80),
-  description: z.string().max(300).optional(),
+  description: z.string().max(300).nullable().optional(),
   color: z.string().max(24).optional(),
 });
 
