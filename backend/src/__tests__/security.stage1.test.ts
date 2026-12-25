@@ -9,6 +9,17 @@ let user1Token = '';
 let user2Token = '';
 const createdUserIds: string[] = [];
 
+function getAccessTokenFromCookies(rawCookies: string[] | string | undefined): string {
+  const cookies = Array.isArray(rawCookies) ? rawCookies : rawCookies ? [rawCookies] : [];
+  const accessCookie = cookies.find((cookie) => cookie.startsWith('memai_access_token='));
+  if (!accessCookie) {
+    throw new Error('Registration response did not include the access-token cookie');
+  }
+  const value = accessCookie.split(';', 1)[0].slice('memai_access_token='.length);
+  return decodeURIComponent(value);
+}
+
+
 async function registerTestUser(prefix: string) {
   const email = `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2)}@example.com`;
   const res = await request(app).post('/api/v1/auth/register').send({
@@ -18,7 +29,7 @@ async function registerTestUser(prefix: string) {
   });
   expect(res.status).toBe(201);
   createdUserIds.push(res.body.data.user.id);
-  return res.body.data.accessToken as string;
+  return getAccessTokenFromCookies(res.headers['set-cookie'] as string[] | undefined);
 }
 
 describe('Stage 1 Security & Cross-User Isolation', () => {
