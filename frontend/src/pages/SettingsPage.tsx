@@ -152,7 +152,14 @@ export function SettingsPage() {
             </p>
           )}
 
-          <Button type="submit" disabled={!profileChanged || profileMutation.isPending || (emailChanged && !profilePassword)}>
+          <Button
+            type="submit"
+            disabled={
+              !profileChanged ||
+              profileMutation.isPending ||
+              (emailChanged && !profilePassword)
+            }
+          >
             {profileMutation.isPending ? 'Saving...' : 'Save profile'}
           </Button>
         </form>
@@ -212,11 +219,10 @@ export function SettingsPage() {
             Choose how Mem.ai looks on this device.
           </p>
         </div>
-        <div role="radiogroup" aria-label="Theme" className="flex gap-2">
+        <div role="group" aria-label="Theme" className="flex gap-2">
           <Button
             type="button"
-            role="radio"
-            aria-checked={theme === 'light'}
+            aria-pressed={theme === 'light'}
             variant={theme === 'light' ? 'default' : 'outline'}
             onClick={() => theme !== 'light' && toggleTheme()}
           >
@@ -224,8 +230,7 @@ export function SettingsPage() {
           </Button>
           <Button
             type="button"
-            role="radio"
-            aria-checked={theme === 'dark'}
+            aria-pressed={theme === 'dark'}
             variant={theme === 'dark' ? 'default' : 'outline'}
             onClick={() => theme !== 'dark' && toggleTheme()}
           >
