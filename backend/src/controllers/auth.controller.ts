@@ -98,9 +98,16 @@ export async function listSessions(req: Request, res: Response) {
 
 export async function revokeSession(req: Request, res: Response) {
   const rawRefreshToken = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
+  const sessionId = Array.isArray(req.params.sessionId)
+    ? req.params.sessionId[0]
+    : req.params.sessionId;
+  if (!sessionId) {
+    throw ApiError.badRequest('Session ID is required');
+  }
+
   const current = await authService.revokeUserSession(
     req.user!.id,
-    req.params.sessionId,
+    sessionId,
     rawRefreshToken
   );
 
