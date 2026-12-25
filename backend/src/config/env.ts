@@ -27,13 +27,14 @@ const envSchema = z
   .superRefine((value, ctx) => {
     if (value.NODE_ENV !== 'production') return;
 
+    const placeholderPattern = /^(change[_ -]?me|replace[_ -]?with|example|placeholder)/i;
     const productionSecrets = [
       ['JWT_ACCESS_SECRET', value.JWT_ACCESS_SECRET],
       ['JWT_REFRESH_SECRET', value.JWT_REFRESH_SECRET],
     ] as const;
 
     for (const [key, secret] of productionSecrets) {
-      if (secret.length < 32 || /^(change[_ -]?me|replace[_ -]?with|example|placeholder)/i.test(secret)) {
+      if (secret.length < 32 || placeholderPattern.test(secret)) {
         ctx.addIssue({
           code: 'custom',
           path: [key],
@@ -47,6 +48,23 @@ const envSchema = z
         code: 'custom',
         path: ['JWT_REFRESH_SECRET'],
         message: 'JWT_REFRESH_SECRET must differ from JWT_ACCESS_SECRET in production',
+      });
+    }
+
+    try {
+      const databasePassword = decodeURIComponent(new URL(value.DATABASE_URL).password);
+      if (databasePassword.length < 32 || placeholderPattern.test(databasePassword)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['DATABASE_URL'],
+          message: 'DATABASE_URL must contain a non-placeholder database password of at least 32 characters in production',
+        });
+      }
+    } catch {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['DATABASE_URL'],
+        message: 'DATABASE_URL must be a valid URL with database credentials in production',
       });
     }
   });
