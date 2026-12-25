@@ -17,6 +17,17 @@ let user2Id = '';
 let user2Token = '';
 const createdUserIds: string[] = [];
 
+function getAccessTokenFromCookies(rawCookies: string[] | string | undefined): string {
+  const cookies = Array.isArray(rawCookies) ? rawCookies : rawCookies ? [rawCookies] : [];
+  const accessCookie = cookies.find((cookie) => cookie.startsWith('memai_access_token='));
+  if (!accessCookie) {
+    throw new Error('Registration response did not include the access-token cookie');
+  }
+  const value = accessCookie.split(';', 1)[0].slice('memai_access_token='.length);
+  return decodeURIComponent(value);
+}
+
+
 function makeMockProvider(
   name: string,
   embeddingModel: string,
@@ -53,9 +64,9 @@ describe('Stage 5.1 Flexible Embedding Architecture & Isolation', () => {
       password: 'Password123!',
     });
     user1Id = r1.body.data.user.id;
-    user1Token = r1.body.data.accessToken;
+    user1Token = getAccessTokenFromCookies(r1.headers['set-cookie'] as string[] | undefined);
     user2Id = r2.body.data.user.id;
-    user2Token = r2.body.data.accessToken;
+    user2Token = getAccessTokenFromCookies(r2.headers['set-cookie'] as string[] | undefined);
     createdUserIds.push(user1Id, user2Id);
   });
 
