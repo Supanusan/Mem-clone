@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Folder, Layers, Pencil, Plus, Tag, Trash2, X } from 'lucide-react';
+import { Check, Folder, Layers, Pencil, Plus, Tag, Trash2 } from 'lucide-react';
 import { fetchNotes, fetchTags } from '@/api/notes';
 import {
   createCollection,
