@@ -114,7 +114,7 @@ describe('SettingsPage', () => {
 
     renderSettings();
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Dark' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dark' }));
     expect(useUiStore.getState().theme).toBe('dark');
 
     fireEvent.click(await screen.findByRole('button', { name: 'Revoke session' }));
