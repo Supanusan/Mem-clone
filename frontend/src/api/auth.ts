@@ -40,3 +40,34 @@ export function changePassword(data: { currentPassword: string; newPassword: str
     body: JSON.stringify(data),
   });
 }
+
+
+export interface UserSession {
+  id: string;
+  userAgent: string | null;
+  createdAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
+}
+
+export function updateProfile(data: {
+  name?: string;
+  email?: string;
+  currentPassword?: string;
+}) {
+  return apiFetch<{ user: User }>('/auth/profile', {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+  });
+}
+
+export function listSessions() {
+  return apiFetch<{ sessions: UserSession[] }>('/auth/sessions');
+}
+
+export function revokeSession(sessionId: string) {
+  return apiFetch<{ revoked: boolean; current: boolean }>(
+    `/auth/sessions/${encodeURIComponent(sessionId)}`,
+    { method: 'DELETE' }
+  );
+}
