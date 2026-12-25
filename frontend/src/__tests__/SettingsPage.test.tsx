@@ -55,9 +55,15 @@ describe('SettingsPage', () => {
     useAuthStore.setState({ user, isInitialized: true });
     useUiStore.setState({ theme: 'light' });
     mocks.listSessions.mockResolvedValue({ sessions: [] });
-    mocks.updateProfile.mockImplementation(async (data: { name?: string; email?: string }) => ({
-      user: { ...user, ...data },
-    }));
+    mocks.updateProfile.mockImplementation(
+      async (data: { name?: string; email?: string; currentPassword?: string }) => ({
+        user: {
+          ...user,
+          name: data.name ?? user.name,
+          email: data.email ?? user.email,
+        },
+      })
+    );
     mocks.revokeSession.mockResolvedValue({ revoked: true, current: false });
     mocks.changePassword.mockResolvedValue({ passwordUpdated: true });
   });
