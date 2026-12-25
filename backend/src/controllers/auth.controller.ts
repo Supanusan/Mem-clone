@@ -83,3 +83,30 @@ export async function changePassword(req: Request, res: Response) {
   clearAuthCookies(res);
   return sendSuccess(res, { passwordUpdated: true });
 }
+
+
+export async function updateProfile(req: Request, res: Response) {
+  const user = await authService.updateUserProfile(req.user!.id, req.body);
+  return sendSuccess(res, { user });
+}
+
+export async function listSessions(req: Request, res: Response) {
+  const rawRefreshToken = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
+  const sessions = await authService.getUserSessions(req.user!.id, rawRefreshToken);
+  return sendSuccess(res, { sessions });
+}
+
+export async function revokeSession(req: Request, res: Response) {
+  const rawRefreshToken = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
+  const current = await authService.revokeUserSession(
+    req.user!.id,
+    req.params.sessionId,
+    rawRefreshToken
+  );
+
+  if (current) {
+    clearAuthCookies(res);
+  }
+
+  return sendSuccess(res, { revoked: true, current });
+}
