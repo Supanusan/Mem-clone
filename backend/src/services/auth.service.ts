@@ -184,9 +184,11 @@ export async function refreshSession(
 export async function logoutSession(rawRefreshToken?: string): Promise<void> {
   if (!rawRefreshToken) return;
   const tokenHash = hashToken(rawRefreshToken);
-  await prisma.refreshToken.updateMany({
-    where: { tokenHash, revokedAt: null },
-    data: { revokedAt: new Date() },
+  // Logout is an intentional session termination, not a rotated-token replay.
+  // Deleting the one token prevents later stale-cookie requests from revoking
+  // the user's other active sessions.
+  await prisma.refreshToken.deleteMany({
+    where: { tokenHash },
   });
 }
 
