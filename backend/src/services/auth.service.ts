@@ -335,9 +335,12 @@ export async function revokeUserSession(
     throw ApiError.notFound('Active session not found');
   }
 
-  const result = await prisma.refreshToken.updateMany({
+  // Remove explicitly revoked sessions instead of marking them as rotated.
+  // The refresh flow treats a reused rotated token as a possible replay and
+  // revokes the token family; a deliberately revoked device must not trigger
+  // that behavior when it next attempts to refresh.
+  const result = await prisma.refreshToken.deleteMany({
     where: { id: sessionId, userId, revokedAt: null },
-    data: { revokedAt: new Date() },
   });
 
   if (result.count !== 1) {
