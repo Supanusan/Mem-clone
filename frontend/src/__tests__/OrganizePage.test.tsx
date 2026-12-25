@@ -122,10 +122,11 @@ describe('OrganizePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create folder' }));
 
     await waitFor(() => {
-      expect(mocks.createFolder).toHaveBeenCalledWith({
-        name: 'Embedded Systems',
-        parentId: 'folder-engineering',
-      });
+      expect(mocks.createFolder).toHaveBeenCalled();
+    });
+    expect(mocks.createFolder.mock.calls[0][0]).toEqual({
+      name: 'Embedded Systems',
+      parentId: 'folder-engineering',
     });
   });
 
