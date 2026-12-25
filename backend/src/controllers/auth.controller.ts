@@ -36,13 +36,13 @@ function clearAuthCookies(res: Response) {
 export async function register(req: Request, res: Response) {
   const result = await authService.registerUser(req.body, req.get('user-agent'));
   setAuthCookies(res, result.accessToken, result.refreshToken);
-  return sendSuccess(res, { user: result.user, accessToken: result.accessToken }, 201);
+  return sendSuccess(res, { user: result.user }, 201);
 }
 
 export async function login(req: Request, res: Response) {
   const result = await authService.loginUser(req.body, req.get('user-agent'));
   setAuthCookies(res, result.accessToken, result.refreshToken);
-  return sendSuccess(res, { user: result.user, accessToken: result.accessToken });
+  return sendSuccess(res, { user: result.user });
 }
 
 export async function refresh(req: Request, res: Response) {
@@ -56,7 +56,7 @@ export async function refresh(req: Request, res: Response) {
 
   const result = await authService.refreshSession(rawToken, req.get('user-agent'));
   setAuthCookies(res, result.accessToken, result.refreshToken);
-  return sendSuccess(res, { user: result.user, accessToken: result.accessToken });
+  return sendSuccess(res, { user: result.user });
 }
 
 export async function logout(req: Request, res: Response) {
