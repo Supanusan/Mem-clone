@@ -55,6 +55,16 @@ export function createFolder(data: { name: string; parentId?: string | null }) {
   });
 }
 
+export function updateFolder(
+  id: string,
+  data: { name?: string; parentId?: string | null; color?: string | null }
+) {
+  return apiFetch<FolderItem>(`/folders/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+  });
+}
+
 export function deleteFolder(id: string) {
   return apiFetch<{ deleted: boolean }>(`/folders/${id}`, { method: 'DELETE' });
 }
