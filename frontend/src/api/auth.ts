@@ -10,7 +10,6 @@ export interface User {
 
 export interface AuthResponse {
   user: User;
-  accessToken: string;
 }
 
 export function register(data: { name: string; email: string; password: string }) {
