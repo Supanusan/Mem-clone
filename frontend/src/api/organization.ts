@@ -70,6 +70,16 @@ export function createCollection(data: { name: string; description?: string }) {
   });
 }
 
+export function updateCollection(
+  id: string,
+  data: { name?: string; description?: string | null; color?: string | null }
+) {
+  return apiFetch<CollectionItem>(`/collections/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+  });
+}
+
 export function deleteCollection(id: string) {
   return apiFetch<{ deleted: boolean }>(`/collections/${id}`, { method: 'DELETE' });
 }
