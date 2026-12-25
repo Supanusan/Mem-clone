@@ -10,6 +10,17 @@ let bearerToken = '';
 let authCookies: string[] = [];
 const createdUserIds: string[] = [];
 
+function getAccessTokenFromCookies(rawCookies: string[] | string | undefined): string {
+  const cookies = Array.isArray(rawCookies) ? rawCookies : rawCookies ? [rawCookies] : [];
+  const accessCookie = cookies.find((cookie) => cookie.startsWith('memai_access_token='));
+  if (!accessCookie) {
+    throw new Error('Registration response did not include the access-token cookie');
+  }
+  const value = accessCookie.split(';', 1)[0].slice('memai_access_token='.length);
+  return decodeURIComponent(value);
+}
+
+
 describe('Stage 2 API Security & Reliability', () => {
   beforeAll(async () => {
     const email = `stage2_${Date.now()}_${Math.random().toString(36).slice(2)}@example.com`;
@@ -20,7 +31,7 @@ describe('Stage 2 API Security & Reliability', () => {
     });
     expect(res.status).toBe(201);
     createdUserIds.push(res.body.data.user.id);
-    bearerToken = res.body.data.accessToken as string;
+    bearerToken = getAccessTokenFromCookies(res.headers['set-cookie'] as string[] | undefined);
     const rawCookies = res.headers['set-cookie'];
     authCookies = Array.isArray(rawCookies) ? rawCookies : rawCookies ? [rawCookies] : [];
   });
