@@ -210,4 +210,107 @@ describe('Auth & Authorization Integration', () => {
     expect(logoutRes.status).toBe(200);
     expect(logoutRes.body.data.loggedOut).toBe(true);
   });
+
+  it('updates profile details and manages active sessions', async () => {
+    const app = createApp();
+    const email = uniqueEmail('auth_settings');
+    const password = 'SettingsPassword123!';
+    const origin = 'http://localhost:5173';
+
+    const reg = await request(app).post('/api/v1/auth/register').send({
+      name: 'Settings User',
+      email,
+      password,
+    });
+    expect(reg.status).toBe(201);
+    createdUserIds.push(reg.body.data.user.id);
+    const currentCookies = reg.headers['set-cookie'] as unknown as string[];
+
+    const secondLogin = await request(app)
+      .post('/api/v1/auth/login')
+      .set('User-Agent', 'Settings integration second device')
+      .send({ email, password });
+    expect(secondLogin.status).toBe(200);
+    const secondCookies = secondLogin.headers['set-cookie'] as unknown as string[];
+
+    const initialSessions = await request(app)
+      .get('/api/v1/auth/sessions')
+      .set('Cookie', currentCookies);
+    expect(initialSessions.status).toBe(200);
+    expect(initialSessions.body.data.sessions).toHaveLength(2);
+
+    const currentSession = initialSessions.body.data.sessions.find(
+      (session: { isCurrent: boolean }) => session.isCurrent
+    );
+    const otherSession = initialSessions.body.data.sessions.find(
+      (session: { isCurrent: boolean }) => !session.isCurrent
+    );
+    expect(currentSession).toBeDefined();
+    expect(otherSession).toBeDefined();
+
+    const revoked = await request(app)
+      .delete(`/api/v1/auth/sessions/${otherSession.id}`)
+      .set('Cookie', currentCookies)
+      .set('Origin', origin);
+    expect(revoked.status).toBe(200);
+    expect(revoked.body.data).toEqual({ revoked: true, current: false });
+
+    const revokedRefresh = await request(app)
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', secondCookies)
+      .set('Origin', origin);
+    expect(revokedRefresh.status).toBe(401);
+
+    const nameUpdate = await request(app)
+      .patch('/api/v1/auth/profile')
+      .set('Cookie', currentCookies)
+      .set('Origin', origin)
+      .send({ name: 'Updated Settings User' });
+    expect(nameUpdate.status).toBe(200);
+    expect(nameUpdate.body.data.user.name).toBe('Updated Settings User');
+
+    const emailWithoutPassword = await request(app)
+      .patch('/api/v1/auth/profile')
+      .set('Cookie', currentCookies)
+      .set('Origin', origin)
+      .send({ email: 'changed_settings@example.com' });
+    expect(emailWithoutPassword.status).toBe(400);
+
+    const emailUpdate = await request(app)
+      .patch('/api/v1/auth/profile')
+      .set('Cookie', currentCookies)
+      .set('Origin', origin)
+      .send({
+        email: 'changed_settings@example.com',
+        currentPassword: password,
+      });
+    expect(emailUpdate.status).toBe(200);
+    expect(emailUpdate.body.data.user.email).toBe('changed_settings@example.com');
+
+    const duplicate = await request(app).post('/api/v1/auth/register').send({
+      name: 'Another User',
+      email: 'duplicate_settings@example.com',
+      password,
+    });
+    expect(duplicate.status).toBe(201);
+    createdUserIds.push(duplicate.body.data.user.id);
+
+    const duplicateEmailUpdate = await request(app)
+      .patch('/api/v1/auth/profile')
+      .set('Cookie', currentCookies)
+      .set('Origin', origin)
+      .send({
+        email: 'duplicate_settings@example.com',
+        currentPassword: password,
+      });
+    expect(duplicateEmailUpdate.status).toBe(409);
+
+    const currentRevoked = await request(app)
+      .delete(`/api/v1/auth/sessions/${currentSession.id}`)
+      .set('Cookie', currentCookies)
+      .set('Origin', origin);
+    expect(currentRevoked.status).toBe(200);
+    expect(currentRevoked.body.data).toEqual({ revoked: true, current: true });
+  });
+
 });
