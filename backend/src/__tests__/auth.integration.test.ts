@@ -103,7 +103,6 @@ describe('Auth & Authorization Integration', () => {
     const initialCookies = reg.headers['set-cookie'] as unknown as string[];
     const origin = 'http://localhost:5173';
 
-    // First refresh succeeds and issues a rotated refresh cookie
     const ref1 = await request(app)
       .post('/api/v1/auth/refresh')
       .set('Cookie', initialCookies)
@@ -112,7 +111,6 @@ describe('Auth & Authorization Integration', () => {
     expect(ref1.body.data.accessToken).toBeTypeOf('string');
     const rotatedCookies = ref1.headers['set-cookie'] as unknown as string[];
 
-    // Reusing the OLD refresh token must fail AND revoke the rotated token too
     const reuseOld = await request(app)
       .post('/api/v1/auth/refresh')
       .set('Cookie', initialCookies)
@@ -124,6 +122,47 @@ describe('Auth & Authorization Integration', () => {
       .set('Cookie', rotatedCookies)
       .set('Origin', origin);
     expect(useRotatedAfterReuse.status).toBe(401);
+  });
+
+  it('allows only one concurrent refresh and revokes the rotated token family on reuse', async () => {
+    const app = createApp();
+    const email = uniqueEmail('auth_refresh_race');
+
+    const reg = await request(app).post('/api/v1/auth/register').send({
+      name: 'Concurrent Refresh User',
+      email,
+      password: 'Password123!',
+    });
+    expect(reg.status).toBe(201);
+    createdUserIds.push(reg.body.data.user.id);
+
+    const initialCookies = reg.headers['set-cookie'] as unknown as string[];
+    const origin = 'http://localhost:5173';
+
+    const [first, second] = await Promise.all([
+      request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', initialCookies)
+        .set('Origin', origin),
+      request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', initialCookies)
+        .set('Origin', origin),
+    ]);
+
+    expect([first.status, second.status].filter((status) => status === 200)).toHaveLength(1);
+    expect([first.status, second.status].filter((status) => status === 401)).toHaveLength(1);
+
+    const successfulResponse = first.status === 200 ? first : second;
+    const rotatedCookies = successfulResponse.headers['set-cookie'] as unknown as string[];
+
+    // A concurrent reuse is treated as token theft/replay, so the replacement
+    // token issued by the winning request must also be revoked.
+    const rotatedAttempt = await request(app)
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', rotatedCookies)
+      .set('Origin', origin);
+    expect(rotatedAttempt.status).toBe(401);
   });
 
   it('changes password, invalidates old sessions, and supports logout', async () => {
@@ -151,14 +190,12 @@ describe('Auth & Authorization Integration', () => {
       .send({ currentPassword: 'OldPassword123!', newPassword: 'NewPassword123!' });
     expect(okPw.status).toBe(200);
 
-    // Old refresh cookie was revoked on password change
     const refAfterPw = await request(app)
       .post('/api/v1/auth/refresh')
       .set('Cookie', cookies)
       .set('Origin', 'http://localhost:5173');
     expect(refAfterPw.status).toBe(401);
 
-    // Login with new password succeeds
     const loginNew = await request(app).post('/api/v1/auth/login').send({
       email,
       password: 'NewPassword123!',

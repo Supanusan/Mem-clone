@@ -122,7 +122,7 @@ export async function refreshSession(
   }
 
   if (existing.revokedAt) {
-    // Token reuse detected: revoke all active tokens for this user
+    // Token reuse detected: revoke all active tokens for this user.
     await prisma.refreshToken.updateMany({
       where: { userId: existing.userId, revokedAt: null },
       data: { revokedAt: new Date() },
@@ -134,12 +134,51 @@ export async function refreshSession(
     throw ApiError.unauthorized('Refresh token expired');
   }
 
-  await prisma.refreshToken.update({
-    where: { id: existing.id },
-    data: { revokedAt: new Date() },
+  const user = toSafeUser(existing.user);
+  const accessToken = signAccessToken({
+    sub: user.id,
+    email: user.email,
+    name: user.name,
+  });
+  const refreshToken = generateRefreshToken();
+  const refreshMs = parseDurationMs(env.JWT_REFRESH_EXPIRES_IN, DEFAULT_REFRESH_MS);
+  const now = new Date();
+
+  // Claim the old token and create its replacement in one transaction.
+  // The conditional update makes rotation single-use under concurrent requests.
+  const rotated = await prisma.$transaction(async (tx) => {
+    const revokeResult = await tx.refreshToken.updateMany({
+      where: { id: existing.id, revokedAt: null },
+      data: { revokedAt: now },
+    });
+
+    if (revokeResult.count !== 1) {
+      // A competing request already consumed this token. Revoke the entire
+      // active token family in this committed transaction.
+      await tx.refreshToken.updateMany({
+        where: { userId: existing.userId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      return false;
+    }
+
+    await tx.refreshToken.create({
+      data: {
+        userId: user.id,
+        tokenHash: hashToken(refreshToken),
+        expiresAt: new Date(now.getTime() + refreshMs),
+        userAgent: userAgent?.slice(0, 255),
+      },
+    });
+
+    return true;
   });
 
-  return issueTokens(toSafeUser(existing.user), userAgent);
+  if (!rotated) {
+    throw ApiError.unauthorized('Refresh token has already been used');
+  }
+
+  return { user, accessToken, refreshToken };
 }
 
 export async function logoutSession(rawRefreshToken?: string): Promise<void> {
