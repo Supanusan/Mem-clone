@@ -37,7 +37,7 @@ describe('Auth & Authorization Integration', () => {
     expect(reg.status).toBe(201);
     expect(reg.body.data.user.email).toBe(email);
     expect(reg.body.data.user.passwordHash).toBeUndefined();
-    expect(reg.body.data.accessToken).toBeTypeOf('string');
+    expect(reg.headers['set-cookie']).toBeDefined();
     expect(reg.headers['set-cookie']).toBeDefined();
     createdUserIds.push(reg.body.data.user.id);
 
@@ -72,7 +72,7 @@ describe('Auth & Authorization Integration', () => {
       password: 'Password123!',
     });
     expect(login.status).toBe(200);
-    const token = login.body.data.accessToken as string;
+    const loginCookies = login.headers['set-cookie'] as unknown as string[];
 
     const noAuth = await request(app).get('/api/v1/auth/me');
     expect(noAuth.status).toBe(401);
@@ -84,7 +84,7 @@ describe('Auth & Authorization Integration', () => {
 
     const me = await request(app)
       .get('/api/v1/auth/me')
-      .set('Authorization', `Bearer ${token}`);
+      .set('Cookie', loginCookies);
     expect(me.status).toBe(200);
     expect(me.body.data.user.email).toBe(email);
   });
@@ -108,7 +108,7 @@ describe('Auth & Authorization Integration', () => {
       .set('Cookie', initialCookies)
       .set('Origin', origin);
     expect(ref1.status).toBe(200);
-    expect(ref1.body.data.accessToken).toBeTypeOf('string');
+    expect(ref1.headers['set-cookie']).toBeDefined();
     const rotatedCookies = ref1.headers['set-cookie'] as unknown as string[];
 
     const reuseOld = await request(app)
@@ -175,18 +175,19 @@ describe('Auth & Authorization Integration', () => {
       password: 'OldPassword123!',
     });
     createdUserIds.push(reg.body.data.user.id);
-    const token = reg.body.data.accessToken as string;
     const cookies = reg.headers['set-cookie'] as unknown as string[];
 
     const wrongCur = await request(app)
       .patch('/api/v1/auth/password')
-      .set('Authorization', `Bearer ${token}`)
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
       .send({ currentPassword: 'Wrong', newPassword: 'NewPassword123!' });
     expect(wrongCur.status).toBe(400);
 
     const okPw = await request(app)
       .patch('/api/v1/auth/password')
-      .set('Authorization', `Bearer ${token}`)
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
       .send({ currentPassword: 'OldPassword123!', newPassword: 'NewPassword123!' });
     expect(okPw.status).toBe(200);
 
