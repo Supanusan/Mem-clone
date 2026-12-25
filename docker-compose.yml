@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-memai}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-memai_dev_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the project .env file}
       POSTGRES_DB: ${POSTGRES_DB:-memai_db}
     ports:
       - "${POSTGRES_PORT:-5433}:5432"
@@ -33,7 +33,7 @@ services:
       - ./backend/.env
     environment:
       NODE_ENV: production
-      DATABASE_URL: "postgresql://${POSTGRES_USER:-memai}:${POSTGRES_PASSWORD:-memai_dev_password}@postgres:5432/${POSTGRES_DB:-memai_db}?schema=public"
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-memai}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the project .env file}@postgres:5432/${POSTGRES_DB:-memai_db}?schema=public"
     volumes:
       - memai_uploads:/app/uploads
 
