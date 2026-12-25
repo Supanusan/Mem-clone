@@ -111,7 +111,7 @@ describe('OrganizePage', () => {
   it('shows nested folders and creates a child folder under the selected parent', async () => {
     renderPage();
 
-    expect(await screen.findByRole('button', { name: /Architecture/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Architecture (1)' })).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('New folder name'), {
       target: { value: 'Embedded Systems' },
