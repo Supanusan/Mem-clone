@@ -16,7 +16,10 @@ function getAccessTokenFromCookies(rawCookies: string[] | string | undefined): s
   if (!accessCookie) {
     throw new Error('Registration response did not include the access-token cookie');
   }
-  const value = accessCookie.split(';', 1)[0].slice('memai_access_token='.length);
+  const value = accessCookie.split(';', 1)[0]?.slice('memai_access_token='.length);
+  if (!value) {
+    throw new Error('Access-token cookie was empty');
+  }
   return decodeURIComponent(value);
 }
 
